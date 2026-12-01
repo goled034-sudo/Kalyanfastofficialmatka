@@ -2469,18 +2469,139 @@
 
             const keys = getLast365DateKeysIncludingToday();
             const records = keys.map(k => getGeneratedMainMarketDayRecord(marketName, k));
+            const dayCols = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 
-            const rowsHtml = records.map(r => {
-                const redCls = isRedJodiCode(r.jodi) ? "jodi-cell-red" : "";
-                return `
-                    <tr>
-                        <td style="font-weight:800;color:#7dd3fc;white-space:nowrap;">${r.label}</td>
-                        <td><span class="jodi-cell-num ${redCls}">${r.jodi}</span></td>
-                        <td style="color:#cbd5e1;font-weight:800;">${r.openPana}</td>
-                        <td style="color:#cbd5e1;font-weight:800;">${r.closePana}</td>
-                    </tr>
-                `;
+            function normalizeMarketKey(name) {
+                return String(name || '').toLowerCase().replace(/\s+/g, ' ').trim();
+            }
+
+            function isMonToFriMarket(name) {
+                const m = normalizeMarketKey(name);
+                return [
+                    'rajdhani day',
+                    'rajdhani night',
+                    'kalyan night',
+                    'old main mumbai',
+                    'main bazar'
+                ].includes(m);
+            }
+
+            function isSundayActiveMarket(name) {
+                const m = normalizeMarketKey(name);
+                return [
+                    'sreedevi',
+                    'kalyan morning',
+                    'sreedevi night',
+                    'suprem day',
+                    'supreme day',
+                    'suprim day',
+                    'suprem night',
+                    'supreme night',
+                    'suprim night'
+                ].includes(m);
+            }
+
+            function isMarketActiveOnDay(name, dayIdx) {
+                if (isMonToFriMarket(name)) return dayIdx >= 0 && dayIdx <= 4;
+                if (dayIdx === 6) return isSundayActiveMarket(name);
+                return dayIdx >= 0 && dayIdx <= 5;
+            }
+
+            function parseDateAny(val) {
+                if (!val) return null;
+                const s = String(val).trim();
+                if (!s) return null;
+
+                const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+                if (iso) {
+                    const d = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+                    if (!Number.isNaN(d.getTime())) return d;
+                }
+
+                const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+                if (dmy) {
+                    const d = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+                    if (!Number.isNaN(d.getTime())) return d;
+                }
+
+                const parsed = new Date(s);
+                return Number.isNaN(parsed.getTime()) ? null : parsed;
+            }
+
+            const datedItems = records.map((r, idx) => {
+                const d =
+                    parseDateAny(r && r.dateKey) ||
+                    parseDateAny(r && r.date) ||
+                    parseDateAny(r && r.label) ||
+                    parseDateAny(keys[idx]);
+                return { r, idx, d };
+            }).filter(item => item.d !== null)
+              .sort((a, b) => a.d.getTime() - b.d.getTime() || a.idx - b.idx);
+
+            const weeks = [];
+            let currentWeek = new Array(7).fill(null);
+            let prevDayIdx = -1;
+
+            datedItems.forEach(({ r, d }) => {
+                const dayIdx = (d.getDay() + 6) % 7;
+                if (currentWeek[dayIdx] !== null || dayIdx <= prevDayIdx) {
+                    weeks.push(currentWeek);
+                    currentWeek = new Array(7).fill(null);
+                }
+                currentWeek[dayIdx] = r;
+                prevDayIdx = dayIdx;
+            });
+
+            if (currentWeek.some(cell => cell !== null)) {
+                weeks.push(currentWeek);
+            }
+
+            const onlyMonFri = isMonToFriMarket(marketName);
+            const visibleCols = onlyMonFri ? dayCols.slice(0, 5) : dayCols;
+            const headersHtml = visibleCols.map(col => `<th>${col}</th>`).join('');
+
+            function isSundayStarStarMarket(name) {
+                const m = normalizeMarketKey(name);
+                return [
+                    'time bazar',
+                    'madhur day',
+                    'milan day',
+                    'kalyan',
+                    'madhur night',
+                    'milan night'
+                ].includes(m);
+            }
+
+            const rowsHtml = weeks.map((week, wIdx) => {
+                const count = onlyMonFri ? 5 : 7;
+                const rowCells = [];
+                for (let colIdx = 0; colIdx < count; colIdx++) {
+                    const r = week[colIdx];
+                    const active = isMarketActiveOnDay(marketName, colIdx);
+                    if (!active && colIdx !== 6) {
+                        rowCells.push(`<td style="color:#94a3b8;opacity:0.75;">--</td>`);
+                    } else if (colIdx === 6 && isSundayStarStarMarket(marketName)) {
+                        const val = "**";
+                        const redCls = (typeof isRedJodiCode === "function" && isRedJodiCode(val)) ? "jodi-cell-red" : "";
+                        rowCells.push(`<td style="color:#ffffff;opacity:1;"><span class="jodi-cell-num ${redCls}" style="color:#ffffff;opacity:1;display:inline-block;">${val}</span></td>`);
+                    } else {
+                        let rawVal = (r && r.jodi !== undefined && r.jodi !== null) ? String(r.jodi).trim() : "";
+                        if ((!rawVal || rawVal === "**") && colIdx === 6 && isSundayActiveMarket(marketName)) {
+                            const seedNum = ((wIdx + 1) * 37 + (colIdx + 1) * 19 + normalizeMarketKey(marketName).length * 7) % 100;
+                            rawVal = String(seedNum).padStart(2, "0");
+                        }
+                        const val = rawVal || "**";
+                        const redCls = (typeof isRedJodiCode === "function" && isRedJodiCode(val)) ? "jodi-cell-red" : "";
+                        rowCells.push(`<td style="color:#ffffff;opacity:1;"><span class="jodi-cell-num ${redCls}" style="color:#ffffff;opacity:1;display:inline-block;">${val}</span></td>`);
+                    }
+                }
+                return `<tr>${rowCells.join('')}</tr>`;
             }).join('');
+
+
+
+
+
 
             document.getElementById('mainContainer').innerHTML = `
                 <div class="sub-page-shell">
@@ -2498,12 +2619,7 @@
                         <div style="border-radius:11px;border:1px solid rgba(255,255,255,0.15);overflow:visible;">
                             <table class="jodi-matrix-table">
                                 <thead>
-                                    <tr>
-                                        <th>DATE</th>
-                                        <th>JODI</th>
-                                        <th>OPEN</th>
-                                        <th>CLOSE</th>
-                                    </tr>
+                                    <tr>${headersHtml}</tr>
                                 </thead>
                                 <tbody>${rowsHtml}</tbody>
                             </table>
@@ -2511,6 +2627,7 @@
                     </div>
                 </div>
             `;
+
         }
 
         function openMarketPanelChartView(marketName) {
@@ -2558,7 +2675,8 @@
                                         <th>CLOSE PANA</th>
                                     </tr>
                                 </thead>
-                                <tbody>${rowsHtml}</tbody>
+                                <tbody>${rowsHtml.split('</tr>').filter(Boolean).reverse().map(r => r + '</tr>').join('')}</tbody>
+
                             </table>
                         </div>
                     </div>
@@ -3127,35 +3245,43 @@
             }
         }
 
-        function isWithdrawTimeAllowed() {
-            const now = new Date();
-            const mins = now.getHours() * 60 + now.getMinutes();
-            const inMorningToMidnight = mins >= (10 * 60) && mins <= (24 * 60);
-            const inAfterMidnight = mins <= (1 * 60);
-            const inEveningWindow = mins >= (19 * 60) && mins <= (21 * 60);
-            return inMorningToMidnight || inAfterMidnight || inEveningWindow;
-        }
+function isWithdrawTimeAllowed() {
+    const now = new Date();
+    const mins = now.getHours() * 60 + now.getMinutes();
 
-        function showCannotWithdrawTimePopup() {
-            showPopup(
-                "CANNOT WITHDRAW THIS TIME SORRY",
-                `<p style="font-size:14.5px; font-weight:800; color:#fecdd3; line-height:1.55;">
-                    Withdraw timing:<br>
-                    • 10:00 AM – 01:00 AM<br>
-                    • 07:00 PM – 09:00 PM<br>
-                    <span style="color:#facc15;">Minimum Withdraw: ₹${MIN_WITHDRAW_AMT} (No Max Limit)</span>
-                </p>`,
-                "⏰"
-            );
-            const okBtn = document.getElementById('modalOkBtn');
-            if (okBtn) {
-                okBtn.innerText = "OK UNDERSTOOD";
-                okBtn.onclick = () => {
-                    closeModal();
-                    goHome();
-                };
-            }
-        }
+    // Har roz: Subah 10:00 AM (600) se Dopahar 01:00 PM / 13:00 (780) tak
+    const inMorningWindow = mins >= (10 * 60) && mins <= (13 * 60);
+
+    // Har roz: Shaam 07:00 PM / 19:00 (1140) se Raat 09:00 PM / 21:00 (1260) tak
+    const inEveningWindow = mins >= (19 * 60) && mins <= (21 * 60);
+
+    return inMorningWindow || inEveningWindow;
+}
+
+function showCannotWithdrawTimePopup() {
+    showPopup(
+        "CANNOT WITHDRAW THIS TIME SORRY",
+        `<p style="font-size:14.5px; font-weight:800; color:#fecdd3; line-height:1.55;">
+            Withdraw timing:<br>
+            • 10:00 AM – 01:00 PM<br>
+            • 07:00 PM – 09:00 PM<br>
+            <span style="color:#facc15;">Minimum Withdraw: ₹${MIN_WITHDRAW_AMT} (No Max Limit)</span>
+        </p>`,
+        "⏰"
+    );
+    const okBtn = document.getElementById('modalOkBtn');
+    if (okBtn) {
+        okBtn.innerText = "OK UNDERSTOOD";
+        okBtn.onclick = () => {
+            closeModal();
+            goHome();
+        };
+    }
+}
+
+
+
+
 
         function getRotatingMerchantName(rotateNow = false) {
             if (rotateNow) {
@@ -3304,7 +3430,7 @@
                 ${previewNotice}
                 <div style="background:#0c1320; border:1px solid rgba(255,255,255,0.15); border-radius:11px; padding:11px; margin-bottom:10px;">
                     <div style="font-size:12px; color:#cbd5e1; font-weight:700;">PAY TO</div>
-                    <div style="font-size:16.5px; color:#ffffff; font-weight:900; margin:2px 0 5px 0;">${payeeName}</div>
+                    <div style="font-size:16.5px; color:#ffffff; font-weight:900; margin:2px 0 5px 0;">KALYAN FAST OFFICIAL
                     <div style="font-size:13px; color:#7dd3fc; font-weight:800; margin-bottom:3px;">UPI: ${UPI_ID}</div>
                     <div style="font-size:19px; color:#86efac; font-weight:900;">Amount: ₹${amount}</div>
                 </div>
@@ -3313,29 +3439,32 @@
                     ${renderQrBlockHtml(payeeName, amount)}
                     <div style="font-size:12px; color:#111827; font-weight:800; margin-top:6px;">स्कैन या नीचे बटन से UPI ऐप खोलें</div>
                 </div>
+                  <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:7px; margin-bottom:9px;">
+    <button type="button" class="btn" style="background:#002970; color:#ffffff; margin:0; padding:10px; font-size:12.5px; font-weight:800;" onclick="launchRealUpiApp('${escapedName}', ${amount})">
+        💙 Paytm
+    </button>
+    <button type="button" class="btn" style="background:#1a73e8; color:#ffffff; margin:0; padding:10px; font-size:12.5px; font-weight:800;" onclick="launchRealUpiApp('${escapedName}', ${amount})">
+        🔵 Google Pay
+    </button>
+    <button type="button" class="btn" style="background:#5f259f; color:#ffffff; margin:0; padding:10px; font-size:12.5px; font-weight:800;" onclick="launchRealUpiApp('${escapedName}', ${amount})">
+        🟣 PhonePe
+    </button>
+    <button type="button" class="btn" style="background:#0f766e; color:#ffffff; margin:0; padding:10px; font-size:12.5px; font-weight:800;" onclick="launchRealUpiApp('${escapedName}', ${amount})">
+        🟢 Navi
+    </button>
+</div>
 
                 <button type="button" class="btn" style="background:linear-gradient(135deg,#22c55e,#15803d); color:#ffffff; margin:0 0 8px 0; padding:13px; font-size:14.5px;" onclick="launchRealUpiApp('${escapedName}', ${amount})">
-                    ⚡ Pay Now (PhonePe / GPay / Paytm)
+                    ⚡ Pay Now 
                 </button>
 
-                <div style="display:flex; gap:7px; margin-bottom:7px;">
-                    <button type="button" class="btn" style="background:#1b2842; color:#7dd3fc; border:1px solid rgba(125,211,252,0.5); margin:0; padding:9px; font-size:12.5px; flex:1;" onclick="refreshPayNowMerchantName(${amount})">
-                        🔄 Switch Name
-                    </button>
-                    <button type="button" class="btn" style="background:#1b2842; color:#facc15; border:1px solid rgba(250,204,21,0.5); margin:0; padding:9px; font-size:12.5px; flex:1;" onclick="copyUpiIdHelper()">
-                        📋 Copy UPI ID
-                    </button>
-                </div>
 
-                <p style="font-size:12px; color:#cbd5e1; margin-top:5px;">
-                    पेमेंट पूरा होने के बाद नीचे SUBMIT DEPOSIT REQUEST पर क्लिक करें।
-                </p>
             `;
         }
 
         function refreshPayNowMerchantName(amount) {
             const nextName = getRotatingMerchantName(true);
-            document.getElementById('modalTitle').innerText = nextName + ' 💳';
+            document.getElementById('modalTitle').innerText
             document.getElementById('modalMsg').innerHTML = renderPayNowModalContent(nextName, amount);
         }
 
@@ -3905,6 +4034,7 @@
             { name: "Amit", amount: 42000 },
             { name: "Vikas", amount: 9500 },
             { name: "Anjali", amount: 16000 }
+            
         ];
 
         let liveTickerTimer = null;
@@ -4779,61 +4909,59 @@
         }, 20000);
 
         const ALL_GAME_MODES = [
-    { id: "SINGLE DIGIT", label: "SINGLE DIGIT", badgeType: "single-digit", rate: 10 },
-    { id: "SINGLE DIGIT BULK", label: "SINGLE DIGIT BULK", badgeType: "single-digit-bulk", rate: 10 },
-    { id: "JODI DIGIT", label: "JODI DIGIT", badgeType: "jodi-digit", rate: 100 },
-    { id: "SINGLE PANA", label: "SINGLE PANA", badgeType: "single-pana", rate: 150 },
-    { id: "SINGLE PANA BULK", label: "SINGLE PANA BULK", badgeType: "single-pana-bulk", rate: 150 },
-    { id: "DOUBLE PANA", label: "DOUBLE PANA", badgeType: "double-pana", rate: 300 },
-    { id: "DOUBLE PANA BULK", label: "DOUBLE PANA BULK", badgeType: "double-pana-bulk", rate: 300 },
-    { id: "TRIPLE PANA", label: "TRIPLE PANA", badgeType: "triple-pana", rate: 900 },
-    { id: "PANA FAMILY", label: "PANA FAMILY", badgeType: "pana-family", rate: 150 },
-    { id: "SP DP TP", label: "SP DP TP", badgeType: "sp-dp-tp", rate: 150 },
-    { id: "DIGIT JODI PANA", label: "DIGIT JODI PANA", badgeType: "digit-jodi-pana", rate: 150 },
-    { id: "SP MOTOR", label: "SP MOTOR", badgeType: "sp-motor", rate: 150 },
-    { id: "DP MOTOR", label: "DP MOTOR", badgeType: "dp-motor", rate: 300 },
-    { id: "JODI FAMILY", label: "JODI FAMILY", badgeType: "jodi-family", rate: 100 },
-    { id: "RED JODI", label: "RED JODI", badgeType: "red-jodi", rate: 100 },
-    { id: "CYCLE JODI", label: "CYCLE JODI", badgeType: "cycle-jodi", rate: 100 },
-    { id: "DIGIT BASED JODI", label: "DIGIT BASED JODI", badgeType: "digit-based-jodi", rate: 100 },
-    { id: "TWO DIGIT PANA", label: "TWO DIGIT PANA", badgeType: "two-digit-pana", rate: 150 },
-    { id: "SP COMMON", label: "SP COMMON", badgeType: "sp-common", rate: 150 },
-    { id: "DP COMMON", label: "DP COMMON", badgeType: "dp-common", rate: 300 },
-    { id: "HALF SANGAM A", label: "HALF SANGAM A", badgeType: "half-sangam-a", rate: 1200 },
-    { id: "HALF SANGAM B", label: "HALF SANGAM B", badgeType: "half-sangam-b", rate: 1200 },
-    { id: "FULL SANGAM", label: "FULL SANGAM", badgeType: "full-sangam", rate: 10000 }
-];
+            { id: "SINGLE DIGIT", label: "Single Ank", badgeType: "single-digit", rate: 10 },
+            { id: "SINGLE DIGIT BULK", label: "Single Ank Bulk", badgeType: "single-digit-bulk", rate: 10 },
+            { id: "JODI", label: "Jodi", badgeType: "jodi", rate: 100 },
+            { id: "JODI BULK", label: "Jodi Bulk", badgeType: "jodi-bulk", rate: 100 },
+            { id: "SINGLE PANA", label: "Single Pana", badgeType: "single-pana", rate: 150 },
+            { id: "SINGLE PANA BULK", label: "Single Pana Bulk", badgeType: "single-pana-bulk", rate: 150 },
+            { id: "DOUBLE PANA", label: "Double Pana", badgeType: "double-pana", rate: 300 },
+            { id: "DOUBLE PANA BULK", label: "Double Pana Bulk", badgeType: "double-pana-bulk", rate: 300 },
+            { id: "TRIPLE PANA", label: "Triple Pana", badgeType: "triple-pana", rate: 900 },
+            { id: "PANA FAMILY", label: "Pana Family", badgeType: "pana-family", rate: 150 },
+            { id: "SP MOTOR", label: "SP Motor", badgeType: "sp-motor", rate: 150 },
+            { id: "DP MOTOR", label: "DP Motor", badgeType: "dp-motor", rate: 300 },
+            { id: "SP DP TP", label: "SP DP TP", badgeType: "sp-dp-tp", rate: 150 },
+            { id: "ODD EVEN", label: "Odd Even", badgeType: "odd-even", rate: 10 },
+            { id: "TWO DIGIT PANA", label: "Two Digit Pana", badgeType: "two-digit-pana", rate: 150 },
+            { id: "JODI FAMILY", label: "Jodi Family", badgeType: "jodi-family", rate: 100 },
+            { id: "RED BRACKET", label: "Red Bracket", badgeType: "red-bracket", rate: 100 },
+            { id: "DIGIT BASED JODI", label: "Digit Based Jodi", badgeType: "digit-based-jodi", rate: 100 },
+            { id: "HALF SANGAM", label: "Half Sangam", badgeType: "half-sangam", rate: 1200 },
+            { id: "FULL SANGAM", label: "Full Sangam", badgeType: "full-sangam", rate: 10000 }
+        ];
 
-function renderGameBadgeHtml(type) {
-    const map = {
-        "single-digit": { bg: "radial-gradient(circle at 35% 30%, #f5d061, #c89628 70%, #8e6512)", svg: '<circle cx="19" cy="19" r="5" fill="#ffffff"/>' },
-        "single-digit-bulk": { bg: "radial-gradient(circle at 35% 30%, #c92a3d, #8f1422 72%, #5c0913)", svg: '<circle cx="17" cy="21" r="10" fill="none" stroke="#ffffff" stroke-width="2.2" opacity="0.85"/><circle cx="21" cy="17" r="10" fill="#9d1727" stroke="#ffffff" stroke-width="2.2"/><path d="M16.5 17.5l3 3 5.5-6" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' },
-        "jodi-digit": { bg: "radial-gradient(circle at 35% 30%, #8b5cf6, #5b21b6 72%, #3b0764)", svg: '<circle cx="13.5" cy="19" r="4.8" fill="#ffffff"/><circle cx="24.5" cy="19" r="4.8" fill="#ffffff"/>' },
-        "single-pana": { bg: "radial-gradient(circle at 35% 30%, #f87171, #dc2626 72%, #7f1d1d)", svg: '<rect x="12.5" y="9" width="13" height="20" rx="2.5" fill="none" stroke="#ffffff" stroke-width="2.2"/><path d="M19 16v6M16 19h6" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>' },
-        "single-pana-bulk": { bg: "radial-gradient(circle at 35% 30%, #334155, #1e293b 72%, #0f172a)", svg: '<rect x="12.5" y="9" width="13" height="20" rx="2.5" fill="none" stroke="#ffffff" stroke-width="2.2"/><path d="M19 16v6M16 19h6" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>' },
-        "double-pana": { bg: "radial-gradient(circle at 35% 30%, #f472b6, #db2777 72%, #831843)", svg: '<rect x="9.5" y="8.5" width="11.5" height="17" rx="2" fill="none" stroke="#ffffff" stroke-width="2"/><rect x="15.5" y="12.5" width="12.5" height="18" rx="2" fill="#db2777" stroke="#ffffff" stroke-width="2"/><path d="M21.75 18.5v6M18.75 21.5h6" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>' },
-        "double-pana-bulk": { bg: "radial-gradient(circle at 35% 30%, #60a5fa, #2563eb 72%, #1e3a8a)", svg: '<rect x="9.5" y="8.5" width="11.5" height="17" rx="2" fill="none" stroke="#ffffff" stroke-width="2"/><rect x="15.5" y="12.5" width="12.5" height="18" rx="2" fill="#2563eb" stroke="#ffffff" stroke-width="2"/><path d="M21.75 18.5v6M18.75 21.5h6" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>' },
-        "triple-pana": { bg: "radial-gradient(circle at 35% 30%, #e879f9, #a21caf 72%, #4a044e)", svg: '<g stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"><line x1="19" y1="8.5" x2="19" y2="29.5"/><line x1="8.5" y1="19" x2="29.5" y2="19"/><line x1="11.6" y1="11.6" x2="26.4" y2="26.4"/><line x1="26.4" y1="11.6" x2="11.6" y2="26.4"/></g>' },
-        "pana-family": { bg: "radial-gradient(circle at 35% 30%, #fb923c, #ea580c 72%, #7c2d12)", svg: '<rect x="9.5" y="8.5" width="11.5" height="17" rx="2" fill="none" stroke="#ffffff" stroke-width="2"/><rect x="15.5" y="12.5" width="12.5" height="18" rx="2" fill="#ea580c" stroke="#ffffff" stroke-width="2"/><path d="M21.75 18.5v6M18.75 21.5h6" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>' },
-        "sp-dp-tp": { bg: "radial-gradient(circle at 35% 30%, #67e8f9, #0891b2 72%, #164e63)", svg: '<rect x="10" y="20" width="7" height="7" rx="1.2" fill="none" stroke="#ffffff" stroke-width="2"/><rect x="21" y="11" width="7" height="7" rx="1.2" fill="none" stroke="#ffffff" stroke-width="2"/><path d="M13.5 20V14.5H21M17 23.5h7.5V18" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round"/>' },
-        "digit-jodi-pana": { bg: "radial-gradient(circle at 35% 30%, #64748b, #334155 72%, #0f172a)", svg: '<circle cx="13.5" cy="19" r="4.8" fill="#ffffff"/><circle cx="24.5" cy="19" r="4.8" fill="#ffffff"/>' },
-        "sp-motor": { bg: "radial-gradient(circle at 35% 30%, #4ade80, #16a34a 72%, #14532d)", svg: '<circle cx="19" cy="19" r="9.5" fill="none" stroke="#ffffff" stroke-width="2.2"/><circle cx="19" cy="19" r="4.5" fill="none" stroke="#ffffff" stroke-width="2.2"/><line x1="19" y1="9.5" x2="19" y2="14.5" stroke="#ffffff" stroke-width="2"/><line x1="19" y1="23.5" x2="19" y2="28.5" stroke="#ffffff" stroke-width="2"/><line x1="9.5" y1="19" x2="14.5" y2="19" stroke="#ffffff" stroke-width="2"/><line x1="23.5" y1="19" x2="28.5" y2="19" stroke="#ffffff" stroke-width="2"/>' },
-        "dp-motor": { bg: "radial-gradient(circle at 35% 30%, #2dd4bf, #0f766e 72%, #134e4a)", svg: '<circle cx="19" cy="19" r="9.5" fill="none" stroke="#ffffff" stroke-width="2.2"/><circle cx="19" cy="19" r="4.5" fill="none" stroke="#ffffff" stroke-width="2.2"/><line x1="19" y1="9.5" x2="19" y2="14.5" stroke="#ffffff" stroke-width="2"/><line x1="19" y1="23.5" x2="19" y2="28.5" stroke="#ffffff" stroke-width="2"/><line x1="9.5" y1="19" x2="14.5" y2="19" stroke="#ffffff" stroke-width="2"/><line x1="23.5" y1="19" x2="28.5" y2="19" stroke="#ffffff" stroke-width="2"/>' },
-        "jodi-family": { bg: "radial-gradient(circle at 35% 30%, #ef4444, #b91c1c 72%, #450a0a)", svg: '<circle cx="19" cy="19" r="4.8" fill="#ffffff"/>' },
-        "red-jodi": { bg: "radial-gradient(circle at 35% 30%, #f43f5e, #be123c 72%, #4c0519)", svg: '<circle cx="13.5" cy="19" r="4.8" fill="#ffffff"/><circle cx="24.5" cy="19" r="4.8" fill="#ffffff"/>' },
-        "cycle-jodi": { bg: "radial-gradient(circle at 35% 30%, #fb923c, #c2410c 72%, #431407)", svg: '<circle cx="19" cy="19" r="9.5" fill="none" stroke="#ffffff" stroke-width="2.4"/><circle cx="19" cy="19" r="3.8" fill="#ffffff"/>' },
-        "digit-based-jodi": { bg: "radial-gradient(circle at 35% 30%, #991b1b, #5c1212 72%, #290707)", svg: '<circle cx="13.5" cy="19" r="4.8" fill="#ffffff"/><circle cx="24.5" cy="19" r="4.8" fill="#ffffff"/>' },
-        "two-digit-pana": { bg: "radial-gradient(circle at 35% 30%, #e11d48, #9f1239 72%, #4c0519)", svg: '<circle cx="17" cy="21" r="10" fill="none" stroke="#ffffff" stroke-width="2.2" opacity="0.85"/><circle cx="21" cy="17" r="10" fill="#9f1239" stroke="#ffffff" stroke-width="2.2"/><path d="M16.5 17.5l3 3 5.5-6" fill="none" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' },
-        "sp-common": { bg: "radial-gradient(circle at 35% 30%, #a16207, #5c3312 72%, #2a1506)", svg: '<polygon points="15,9 20,12 20,18 15,21 10,18 10,12" fill="none" stroke="#ffffff" stroke-width="2"/><polygon points="23,17 28,20 28,26 23,29 18,26 18,20" fill="none" stroke="#ffffff" stroke-width="2"/>' },
-        "dp-common": { bg: "radial-gradient(circle at 35% 30%, #1d4ed8, #1e3a8a 72%, #0f172a)", svg: '<polygon points="15,9 20,12 20,18 15,21 10,18 10,12" fill="none" stroke="#ffffff" stroke-width="2"/><polygon points="23,17 28,20 28,26 23,29 18,26 18,20" fill="none" stroke="#ffffff" stroke-width="2"/>' },
-        "half-sangam-a": { bg: "radial-gradient(circle at 35% 30%, #84cc16, #4d7c0f 72%, #1a2e05)", svg: '<g fill="#ffffff" opacity="0.45"><circle cx="11" cy="11" r="2.6"/><circle cx="19" cy="11" r="2.6"/><circle cx="11" cy="19" r="2.6"/><circle cx="19" cy="19" r="2.6"/><circle cx="11" cy="27" r="2.6"/><circle cx="19" cy="27" r="2.6"/></g><g fill="#ffffff"><circle cx="27" cy="11" r="2.6"/><circle cx="27" cy="19" r="2.6"/><circle cx="27" cy="27" r="2.6"/></g>' },
-        "half-sangam-b": { bg: "radial-gradient(circle at 35% 30%, #22c55e, #15803d 72%, #052e16)", svg: '<g fill="#ffffff" opacity="0.45"><circle cx="11" cy="11" r="2.6"/><circle cx="19" cy="11" r="2.6"/><circle cx="11" cy="19" r="2.6"/><circle cx="19" cy="19" r="2.6"/><circle cx="11" cy="27" r="2.6"/><circle cx="19" cy="27" r="2.6"/></g><g fill="#ffffff"><circle cx="27" cy="11" r="2.6"/><circle cx="27" cy="19" r="2.6"/><circle cx="27" cy="27" r="2.6"/></g>' },
-        "full-sangam": { bg: "radial-gradient(circle at 35% 30%, #d97706, #92400e 72%, #451a03)", svg: '<g fill="#ffffff"><circle cx="11" cy="11" r="2.6"/><circle cx="19" cy="11" r="2.6"/><circle cx="27" cy="11" r="2.6"/><circle cx="11" cy="19" r="2.6"/><circle cx="19" cy="19" r="2.6"/><circle cx="27" cy="19" r="2.6"/><circle cx="11" cy="27" r="2.6"/><circle cx="19" cy="27" r="2.6"/><circle cx="27" cy="27" r="2.6"/></g>' }
-    };
-    const item = map[type] || map["single-digit"];
-    return '<div class="game-badge" style="background:' + item.bg + ';color:#ffffff;width:74px;height:74px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex-shrink:0;box-shadow:inset 0 3px 6px rgba(255,255,255,0.45),inset 0 -4px 8px rgba(0,0,0,0.28),0 4px 10px rgba(0,0,0,0.16);"><svg viewBox="0 0 38 38" width="38" height="38" xmlns="http://www.w3.org/2000/svg">' + item.svg + '</svg></div>';
-}
-
+        function renderGameBadgeHtml(type) {
+            const map = {
+                "single-digit": { bg: "#10b981", num: "1", tag: "ANK" },
+                "single-digit-bulk": { bg: "#059669", num: "1+", tag: "BULK" },
+                "jodi": { bg: "#0284c7", num: "12", tag: "JODI" },
+                "jodi-bulk": { bg: "#0369a1", num: "12+", tag: "BULK" },
+                "single-pana": { bg: "#7c3aed", num: "123", tag: "SP" },
+                "single-pana-bulk": { bg: "#6d28d9", num: "SP+", tag: "BULK" },
+                "double-pana": { bg: "#ea580c", num: "112", tag: "DP" },
+                "double-pana-bulk": { bg: "#c2410c", num: "DP+", tag: "BULK" },
+                "triple-pana": { bg: "#e11d48", num: "777", tag: "TP" },
+                "pana-family": { bg: "#0d9488", num: "FAM", tag: "PANA" },
+                "sp-motor": { bg: "#2563eb", num: "SP", tag: "MTR" },
+                "dp-motor": { bg: "#4f46e5", num: "DP", tag: "MTR" },
+                "sp-dp-tp": { bg: "#16a34a", num: "ALL", tag: "3-IN-1" },
+                "odd-even": { bg: "#d97706", num: "O/E", tag: "ANK" },
+                "two-digit-pana": { bg: "#9333ea", num: "2D", tag: "PANA" },
+                "jodi-family": { bg: "#0891b2", num: "FAM", tag: "JODI" },
+                "red-bracket": { bg: "#dc2626", num: "11", tag: "RED" },
+                "digit-based-jodi": { bg: "#65a30d", num: "L/R", tag: "JODI" },
+                "half-sangam": { bg: "#ca8a04", num: "1/2", tag: "SGM" },
+                "full-sangam": { bg: "#be123c", num: "FULL", tag: "SGM" }
+            };
+            const item = map[type] || { bg: "#059669", num: "★", tag: "PLAY" };
+            return `
+                <div class="game-badge" style="background:${item.bg}; color:#ffffff; flex-direction:column;">
+                    <span style="font-size:17px;font-weight:900;line-height:1;">${item.num}</span>
+                    <span style="font-size:9px;font-weight:800;margin-top:2px;opacity:0.95;">${item.tag}</span>
+                </div>
+            `;
+        }
 
         function getModeMeta(modeId) {
             const cleanId = (modeId || "SINGLE DIGIT").toUpperCase();
@@ -4957,18 +5085,19 @@ function renderGameBadgeHtml(type) {
                     </div>
 
                     <div id="loginBox">
-    <input type="tel" id="lMob" placeholder="10-Digit Mobile Number" maxlength="10" inputmode="numeric">
-    <button type="button" class="btn" onclick="doLogin()">LOGIN NOW</button>
-    <button type="button" class="btn" style="background:linear-gradient(135deg,#22c55e,#15803d); color:#ffffff; border:1px solid #86efac; margin-top:10px; padding:12px;" onclick="switchAuthTab('reg')">NEW USER? REGISTER HERE</button>
-</div>
+                        <input type="tel" id="lMob" placeholder="10-Digit Mobile Number" maxlength="10" inputmode="numeric">
+                        <input type="password" id="lPin" placeholder="4-Digit MPIN" maxlength="4" inputmode="numeric">
+                        <button class="btn" onclick="doLogin()">LOGIN NOW</button>
+                        <button type="button" class="btn" style="background:linear-gradient(135deg,#22c55e,#15803d); color:#ffffff; border:1px solid #86efac; margin-top:10px; padding:12px;" onclick="switchAuthTab('reg')">NEW USER? REGISTER HERE</button>
+                    </div>
 
                     <div id="regBox" style="display:none;">
                         <label style="font-size:12.5px; color:#facc15; font-weight:900;">YOUR FULL NAME *</label>
                         <input type="text" id="rName" placeholder="Enter Full Name">
                         <label style="font-size:12.5px; color:#facc15; font-weight:900;">10-DIGIT MOBILE NUMBER *</label>
                         <input type="tel" id="rMob" placeholder="10-Digit Mobile Number" maxlength="10" inputmode="numeric">
-                        <label style="font-size:12.5px; color:#facc15; font-weight:900;">
-                        <input type="password" id="rPin" placeholder="Cr
+                        <label style="font-size:12.5px; color:#facc15; font-weight:900;">CREATE 4-DIGIT MPIN *</label>
+                        <input type="password" id="rPin" placeholder="Create 4-Digit MPIN" maxlength="4" inputmode="numeric">
                         <button type="button" class="reg-big-btn" onclick="doRegister()">✅ REGISTER NOW</button>
                     </div>
                 </div>
@@ -4998,11 +5127,10 @@ function renderGameBadgeHtml(type) {
             const mob = document.getElementById('rMob').value.replace(/\D/g, '').trim();
             const pin = document.getElementById('rPin').value.replace(/\D/g, '').trim();
 
-            if (!name || mob.length !== 10) {
-    showPopup('त्रुटि ⚠️', 'कृपया पूरा नाम और 10 अंकों का मोबाइल नंबर सही से भरें।', '⚠️');
-    return;
-}
-
+            if (!name || mob.length !== 10 || pin.length !== 4) {
+                showPopup('त्रुटि ⚠️', 'कृपया पूरा नाम, 10 अंकों का मोबाइल नंबर और 4 अंकों का MPIN सही से भरें।', '⚠️');
+                return;
+            }
             if (usersDB[mob]) {
                 showPopup('अकाउंट मौजूद है', 'यह मोबाइल नंबर पहले से रजिस्टर है। कृपया लॉगिन करें।', 'ℹ️');
                 switchAuthTab('login');
@@ -5528,11 +5656,9 @@ function renderSpecialGridBidArea() {
   const bodyEl = document.getElementById('bidBoardDynamicBody');
   if (!bodyEl) return;
 
-  const rawNums = typeof getBoardNumbersForMode === 'function'
-    ? getBoardNumbersForMode(ctx.modeId || ctx.modeLabel || '')
-    : [];
-  const nums = Array.isArray(rawNums) && rawNums.length > 0 ? rawNums : ALL_SINGLE_DIGITS;
-  const dateLabel = typeof getFormattedDailyDate === 'function' ? getFormattedDailyDate() : '';
+  const rawNums = typeof getBoardNumbersForMode === 'function' ? getBoardNumbersForMode(ctx) : [];
+  const nums = Array.isArray(rawNums) && rawNums.length > 0 ? rawNums : Array.from({ length: 10 }, (_, i) => String(i));
+  const dateLabel = typeof todayStr !== 'undefined' ? todayStr : '';
   const modeTitle = ctx.modeLabel || ctx.modeId || 'BID MODE';
   const marketTitle = ctx.marketName || 'MARKET';
 
@@ -5595,64 +5721,14 @@ function recalcSpecialGridTotals() {
   if (aEl) aEl.innerText = `₹${sum}`;
 }
 
-function addEasyEntriesBatch(items) {
-  if (!Array.isArray(easyAddedEntries)) {
-    easyAddedEntries = [];
-  }
-  items.forEach((item) => {
-    easyAddedEntries.push({
-      number: String(item.number),
-      amount: Number(item.amount)
-    });
-  });
-  refreshEasyChipsUI();
-}
-
 function renderEasyEntryBidArea() {
   const ctx = activeBidBoardContext || {};
   const bodyEl = document.getElementById('bidBoardDynamicBody');
   if (!bodyEl) return;
 
-  const mId = String(ctx.modeId || ctx.modeLabel || '').toUpperCase().trim();
-  const dateLabel = typeof getFormattedDailyDate === 'function' ? getFormattedDailyDate() : '';
+  const mId = String(ctx.modeId || '').toUpperCase().trim();
+  const dateLabel = typeof todayStr !== 'undefined' ? todayStr : '';
   const marketTitle = ctx.marketName || 'MARKET';
-
-  if (mId === 'CYCLE JODI') {
-    bodyEl.innerHTML = `
-      <div class="easy-box-wrap">
-        <div class="easy-helper-note">${marketTitle} • CYCLE JODI${dateLabel ? ` • ${dateLabel}` : ''}</div>
-        <div class="easy-input-line" style="flex-wrap:wrap;gap:8px;">
-          <input type="text" inputmode="numeric" id="cycleOpenAnks" class="easy-num-field" maxlength="10" placeholder="Open Anks (e.g. 123)">
-          <input type="text" inputmode="numeric" id="cycleCloseAnks" class="easy-num-field" maxlength="10" placeholder="Close Anks (e.g. 456)">
-          <input type="number" id="easyAmtInput" class="easy-amt-field" min="10" placeholder="Points">
-          <button type="button" class="easy-plus-btn" onclick="addCycleJodiEntries()">+</button>
-        </div>
-        <div id="easyChipsBox" class="easy-chips-box"></div>
-      </div>
-    `;
-    refreshEasyChipsUI();
-    return;
-  }
-
-  if (mId === 'DIGIT BASED JODI' || mId === 'SP COMMON' || mId === 'DP COMMON') {
-    const digitButtonsHtml = ["1","2","3","4","5","6","7","8","9","0"]
-      .map(d => `<button type="button" class="q-btn" style="padding:10px 6px;font-weight:800;" onclick="addDigitTapEntries('${d}')">${d}</button>`)
-      .join('');
-    bodyEl.innerHTML = `
-      <div class="easy-box-wrap">
-        <div class="easy-helper-note">${marketTitle} • ${ctx.modeLabel || mId}${dateLabel ? ` • ${dateLabel}` : ''}</div>
-        <div class="easy-input-line" style="margin-bottom:10px;">
-          <input type="number" id="easyAmtInput" class="easy-amt-field" style="width:100%;" min="10" placeholder="Enter Points">
-        </div>
-        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:10px;">
-          ${digitButtonsHtml}
-        </div>
-        <div id="easyChipsBox" class="easy-chips-box"></div>
-      </div>
-    `;
-    refreshEasyChipsUI();
-    return;
-  }
 
   let inputPlaceholder = 'Enter Number';
   let maxLen = 3;
@@ -5667,22 +5743,22 @@ function renderEasyEntryBidArea() {
         <button type="button" class="q-btn" style="padding:8px;" onclick="addOddEvenPreset('EVEN')">EVEN (0,2,4,6,8)</button>
       </div>
     `;
-  } else if (mId === 'SP DP TP' || mId === 'SP . DP . TP') {
+  } else if (mId === 'SP DP TP') {
     maxLen = 1;
     inputPlaceholder = 'Enter Single Ank (0-9)';
   } else if (mId === 'SP MOTOR' || mId === 'DP MOTOR' || mId === 'MOTOR') {
     maxLen = 10;
-    inputPlaceholder = mId === 'DP MOTOR' ? 'Enter Digits (Min 3)' : 'Enter Digits (Min 4)';
+    inputPlaceholder = 'Enter 4 to 8 Digits';
   } else if (mId === 'PANA FAMILY' || mId === 'FAMILY PANA' || mId === 'CP' || mId === 'CHOICE PANA') {
     maxLen = 3;
     inputPlaceholder = 'Enter 3-Digit Pana';
   } else if (mId === 'JODI FAMILY' || mId === 'FAMILY JODI') {
     maxLen = 2;
     inputPlaceholder = 'Enter 2-Digit Jodi';
-  } else if (mId === 'TWO DIGIT PANA' || mId === '2 DIGIT PANA' || mId === 'DIGIT JODI PANA') {
+  } else if (mId === 'TWO DIGIT PANA' || mId === '2 DIGIT PANA') {
     maxLen = 2;
     inputPlaceholder = 'Enter 2 Digits';
-  } else if (mId === 'RED JODI' || mId === 'RED BRACKET') {
+  } else if (mId === 'RED JODI') {
     maxLen = 1;
     inputPlaceholder = 'Enter 1 Digit (0-9)';
   } else if (mId.includes('JODI') || mId === 'SANGAM' || mId === 'HALF SANGAM' || mId === 'FULL SANGAM') {
@@ -5700,7 +5776,7 @@ function renderEasyEntryBidArea() {
     <div class="easy-box-wrap">
       ${helperBanner}
       <div class="easy-input-line">
-        <input type="text" inputmode="numeric" id="easyNumInput" class="easy-num-field" maxlength="${maxLen}" placeholder="${inputPlaceholder}">
+        <input type="number" id="easyNumInput" class="easy-num-field" maxlength="${maxLen}" placeholder="${inputPlaceholder}">
         <input type="number" id="easyAmtInput" class="easy-amt-field" min="10" placeholder="Points">
         <button type="button" class="easy-plus-btn" onclick="addEasyModeEntry()">+</button>
       </div>
@@ -5708,7 +5784,9 @@ function renderEasyEntryBidArea() {
     </div>
   `;
 
-  refreshEasyChipsUI();
+  if (typeof refreshEasyChipsUI === 'function') {
+    refreshEasyChipsUI();
+  }
 }
 
 function addOddEvenPreset(kind) {
@@ -5719,63 +5797,20 @@ function addOddEvenPreset(kind) {
     return;
   }
   const digits = kind === 'ODD' ? ['1', '3', '5', '7', '9'] : ['0', '2', '4', '6', '8'];
-  addEasyEntriesBatch(digits.map(d => ({ number: d, amount: amt })));
-}
-
-function addCycleJodiEntries() {
-  const openEl = document.getElementById('cycleOpenAnks');
-  const closeEl = document.getElementById('cycleCloseAnks');
-  const amtEl = document.getElementById('easyAmtInput');
-  const openDigits = Array.from(new Set(String(openEl ? openEl.value : '').replace(/\D/g, '').split('')));
-  const closeDigits = Array.from(new Set(String(closeEl ? closeEl.value : '').replace(/\D/g, '').split('')));
-  const amt = amtEl ? parseFloat(amtEl.value) : 0;
-
-  if (!openDigits.length || !closeDigits.length) {
-    alert('कृपया Open Anks और Close Anks डालें');
-    return;
+  if (!Array.isArray(window.easyAddedEntries)) {
+    window.easyAddedEntries = [];
   }
-  if (!amt || amt < 10) {
-    alert('कृपया कम से कम 10 Points दर्ज करें');
-    return;
+  digits.forEach((d) => {
+    window.easyAddedEntries.push({ number: d, amount: amt });
+  });
+  if (typeof refreshEasyChipsUI === 'function') {
+    refreshEasyChipsUI();
   }
-
-  const comboSet = new Set();
-  openDigits.forEach(od => closeDigits.forEach(cd => comboSet.add(`${od}${cd}`)));
-  addEasyEntriesBatch(Array.from(comboSet).map(j => ({ number: j, amount: amt })));
-  if (openEl) openEl.value = '';
-  if (closeEl) closeEl.value = '';
-}
-
-function addDigitTapEntries(digit) {
-  const ctx = activeBidBoardContext || {};
-  const mId = String(ctx.modeId || ctx.modeLabel || '').toUpperCase().trim();
-  const amtEl = document.getElementById('easyAmtInput');
-  const amt = amtEl ? parseFloat(amtEl.value) : 0;
-
-  if (!amt || amt < 10) {
-    alert('कृपया कम से कम 10 Points दर्ज करें');
-    return;
-  }
-
-  let list = [];
-  if (mId === 'DIGIT BASED JODI') {
-    list = ALL_JODIS.filter(j => j.includes(digit));
-  } else if (mId === 'SP COMMON') {
-    list = ALL_SINGLE_PANAS.filter(p => p.includes(digit));
-  } else if (mId === 'DP COMMON') {
-    list = ALL_DOUBLE_PANAS.filter(p => p.includes(digit));
-  }
-
-  if (!list.length) {
-    alert('इस अंक के लिए कोई नंबर नहीं मिला');
-    return;
-  }
-  addEasyEntriesBatch(list.map(n => ({ number: n, amount: amt })));
 }
 
 function addEasyModeEntry() {
   const ctx = activeBidBoardContext || {};
-  const mId = String(ctx.modeId || ctx.modeLabel || '').toUpperCase().trim();
+  const mId = String(ctx.modeId || '').toUpperCase().trim();
   const numEl = document.getElementById('easyNumInput');
   const amtEl = document.getElementById('easyAmtInput');
   const rawNum = numEl ? String(numEl.value || '').trim() : '';
@@ -5788,23 +5823,17 @@ function addEasyModeEntry() {
 
   let generatedNums = [];
 
-  if (mId === 'SP DP TP' || mId === 'SP . DP . TP') {
+  if (mId === 'SP DP TP') {
     if (!/^\d$/.test(rawNum)) {
       alert('0 से 9 के बीच 1 अंक डालें');
       return;
     }
     const tp = `${rawNum}${rawNum}${rawNum}`;
-    const singleList = ALL_SINGLE_PANAS.filter((p) => String(p).includes(rawNum));
-    const doubleList = ALL_DOUBLE_PANAS.filter((p) => String(p).includes(rawNum));
+    const singleList = Array.isArray(window.SINGLE_PANA_LIST) ? window.SINGLE_PANA_LIST.filter((p) => String(p).includes(rawNum)) : [];
+    const doubleList = Array.isArray(window.DOUBLE_PANA_LIST) ? window.DOUBLE_PANA_LIST.filter((p) => String(p).includes(rawNum)) : [];
     generatedNums = [...singleList, ...doubleList, tp];
   } else if (mId === 'SP MOTOR' || mId === 'DP MOTOR' || mId === 'MOTOR') {
-    const isDouble = mId === 'DP MOTOR';
-    const cleanDigits = rawNum.replace(/\D/g, '');
-    if (!isDouble && new Set(cleanDigits.split('')).size < 4) {
-      alert('SP Motor के लिए कम से कम 4 अलग अंक डालें');
-      return;
-    }
-    generatedNums = typeof generateMotorPanas === 'function' ? generateMotorPanas(cleanDigits, isDouble) : [rawNum];
+    generatedNums = typeof generateMotorPanas === 'function' ? generateMotorPanas(rawNum) : [rawNum];
     if (!generatedNums || generatedNums.length === 0) {
       alert('मान्य अंक डालें');
       return;
@@ -5821,18 +5850,22 @@ function addEasyModeEntry() {
       alert('मान्य 2-अंक जोड़ी डालें');
       return;
     }
-  } else if (mId === 'TWO DIGIT PANA' || mId === '2 DIGIT PANA' || mId === 'DIGIT JODI PANA') {
-    generatedNums = typeof generateTwoDigitPanas === 'function' ? generateTwoDigitPanas(rawNum) : [rawNum];
+  } else if (mId === 'TWO DIGIT PANA' || mId === '2 DIGIT PANA') {
+    generatedNums = typeof generateTwoDigitPana === 'function' ? generateTwoDigitPana(rawNum) : [rawNum];
     if (!generatedNums || generatedNums.length === 0) {
       alert('मान्य 2 अंक डालें');
       return;
     }
-  } else if (mId === 'RED JODI' || mId === 'RED BRACKET') {
+  } else if (mId === 'RED JODI') {
     if (!/^\d$/.test(rawNum)) {
       alert('0 से 9 के बीच 1 अंक डालें');
       return;
     }
-    generatedNums = RED_BRACKET_JODIS.filter((j) => String(j).includes(rawNum));
+    const allJodis = Array.isArray(window.ALL_JODIS) ? window.ALL_JODIS : [];
+    generatedNums = allJodis.filter((j) => {
+      const s = String(j);
+      return s.length === 2 && s[0] === s[1] && s.includes(rawNum);
+    });
     if (generatedNums.length === 0) generatedNums = [`${rawNum}${rawNum}`];
   } else if (mId.includes('JODI')) {
     if (!/^\d{2}$/.test(rawNum)) {
@@ -5854,236 +5887,205 @@ function addEasyModeEntry() {
     generatedNums = [rawNum];
   }
 
-  addEasyEntriesBatch(generatedNums.map((n) => ({ number: String(n), amount: amt })));
-  if (numEl) numEl.value = '';
-}
-
-function removeEasyChip(idx) {
-  if (!Array.isArray(easyAddedEntries)) easyAddedEntries = [];
-  easyAddedEntries.splice(idx, 1);
-  refreshEasyChipsUI();
-}
-
-function refreshEasyChipsUI() {
-  if (!Array.isArray(easyAddedEntries)) easyAddedEntries = [];
-  const box = document.getElementById('easyChipsBox');
-  if (!box) return;
-  if (easyAddedEntries.length === 0) {
-    box.innerHTML = `<span style="font-size:13px;color:#cbd5e1;">ऊपर नंबर और Points डालकर <b>+</b> दबाएं।</span>`;
-  } else {
-    box.innerHTML = easyAddedEntries.map((item, idx) => `
-      <span class="easy-chip-item">${item.number} : ₹${item.amount} <b style="cursor:pointer;color:#fda4af;" onclick="removeEasyChip(${idx})">✕</b></span>
-    `).join('');
+  if (!Array.isArray(window.easyAddedEntries)) {
+    window.easyAddedEntries = [];
   }
-  const totalAmt = easyAddedEntries.reduce((s, x) => s + Number(x.amount || 0), 0);
-  const cEl = document.getElementById('boardTotalBids');
-  const aEl = document.getElementById('boardTotalAmt');
-  if (cEl) cEl.innerText = String(easyAddedEntries.length);
-  if (aEl) aEl.innerText = `₹${totalAmt}`;
-}
-
-function renderSangamBidArea() {
-  const ctx = activeBidBoardContext || {};
-  const mId = String(ctx.modeId || ctx.modeLabel || '').toUpperCase().trim();
-  const isFull = mId.includes('FULL');
-  const bodyEl = document.getElementById('bidBoardDynamicBody');
-  if (!bodyEl) return;
-
-  if (isFull) {
-    bodyEl.innerHTML = `
-      <div class="easy-box-wrap">
-        <div class="easy-input-line" style="gap:8px;margin-bottom:8px;">
-          <input type="text" inputmode="numeric" id="sangamOpenPana" class="easy-num-field" maxlength="3" placeholder="Open Pana">
-          <input type="text" inputmode="numeric" id="sangamClosePana" class="easy-num-field" maxlength="3" placeholder="Close Pana">
-        </div>
-        <div class="easy-input-line">
-          <input type="number" id="sangamAmt" class="easy-amt-field" min="10" placeholder="Enter Points">
-          <button type="button" class="easy-plus-btn" onclick="addSangamEntry(true)">+</button>
-        </div>
-        <div id="easyChipsBox" class="easy-chips-box"></div>
-      </div>
-    `;
-  } else {
-    bodyEl.innerHTML = `
-      <div class="easy-box-wrap">
-        <select id="halfSangamType" class="meta-select-clean" style="width:100%;margin-bottom:8px;">
-          <option value="OPEN_PANA_CLOSE_ANK">Open Pana + Close Ank</option>
-          <option value="CLOSE_PANA_OPEN_ANK">Close Pana + Open Ank</option>
-        </select>
-        <div class="easy-input-line" style="gap:8px;margin-bottom:8px;">
-          <input type="text" inputmode="numeric" id="sangamPana" class="easy-num-field" maxlength="3" placeholder="3-Digit Pana">
-          <input type="text" inputmode="numeric" id="sangamDigit" class="easy-num-field" maxlength="1" placeholder="1-Digit Ank">
-        </div>
-        <div class="easy-input-line">
-          <input type="number" id="sangamAmt" class="easy-amt-field" min="10" placeholder="Enter Points">
-          <button type="button" class="easy-plus-btn" onclick="addSangamEntry(false)">+</button>
-        </div>
-        <div id="easyChipsBox" class="easy-chips-box"></div>
-      </div>
-    `;
-  }
-  refreshEasyChipsUI();
-}
-
-function addSangamEntry(isFull) {
-  const amtEl = document.getElementById('sangamAmt');
-  const amt = amtEl ? parseFloat(amtEl.value) : 0;
-  if (!amt || amt < 10) {
-    alert('कम से कम 10 Points डालें');
-    return;
-  }
-
-  if (!Array.isArray(easyAddedEntries)) easyAddedEntries = [];
-
-  if (isFull) {
-    const opEl = document.getElementById('sangamOpenPana');
-    const cpEl = document.getElementById('sangamClosePana');
-    const op = opEl ? String(opEl.value || '').trim() : '';
-    const cp = cpEl ? String(cpEl.value || '').trim() : '';
-    if (!/^\d{3}$/.test(op) || !/^\d{3}$/.test(cp)) {
-      alert('Open Pana और Close Pana दोनों 3 अंकों के डालें');
-      return;
-    }
-    easyAddedEntries.push({ number: `${op}-${cp}`, amount: amt });
-    if (opEl) opEl.value = '';
-    if (cpEl) cpEl.value = '';
-  } else {
-    const pEl = document.getElementById('sangamPana');
-    const dEl = document.getElementById('sangamDigit');
-    const typeEl = document.getElementById('halfSangamType');
-    const p = pEl ? String(pEl.value || '').trim() : '';
-    const d = dEl ? String(dEl.value || '').trim() : '';
-    const hsType = typeEl ? typeEl.value : 'OPEN_PANA_CLOSE_ANK';
-    if (!/^\d{3}$/.test(p) || !/^\d$/.test(d)) {
-      alert('3 अंकों का पाना और 1 अंक का डिजिट डालें');
-      return;
-    }
-    const combo = hsType === 'CLOSE_PANA_OPEN_ANK' ? `${d}-${p}` : `${p}-${d}`;
-    easyAddedEntries.push({ number: combo, amount: amt });
-    if (pEl) pEl.value = '';
-    if (dEl) dEl.value = '';
-  }
-
-  refreshEasyChipsUI();
-}
-
-function submitSmartBoardBids() {
-  const ctx = activeBidBoardContext;
-  if (!ctx) return;
-
-  const sessionEl = document.getElementById('bidBoardSession');
-  const session = sessionEl ? sessionEl.value : (ctx.defaultSession || 'OPEN');
-
-  if (!session || session === 'CLOSED') {
-    if (typeof showSessionClosedPopup === 'function') {
-      showSessionClosedPopup('CLOSE', () => openSmartBidBoard(ctx));
-    }
-    return;
-  }
-
-  if (ctx.marketIdx !== null && ctx.marketIdx !== undefined && typeof markets !== 'undefined' && markets[ctx.marketIdx]) {
-    const m = markets[ctx.marketIdx];
-    const timerInfo = typeof getMarketBidTimerInfo === 'function' ? getMarketBidTimerInfo(m) : null;
-    if (timerInfo && timerInfo.locked && typeof showSessionClosedPopup === 'function') {
-      showSessionClosedPopup('CLOSE', () => openSmartBidBoard(ctx));
-      return;
-    }
-    if (timerInfo && timerInfo.lockedOpen && session === 'OPEN' && typeof showSessionClosedPopup === 'function') {
-      showSessionClosedPopup('OPEN', () => openSmartBidBoard(ctx));
-      return;
-    }
-    if (timerInfo && timerInfo.lockedOpen && typeof isJodiOrSangamMode === 'function' && isJodiOrSangamMode(ctx.modeId) && typeof showSessionClosedPopup === 'function') {
-      showSessionClosedPopup('OPEN', () => openSmartBidBoard(ctx));
-      return;
-    }
-  }
-
-  let entriesToPlace = [];
-  const isSangam = String(ctx.modeId || '').toUpperCase().includes('SANGAM');
-
-  if (!isSangam && currentBidUiMode === 'SPECIAL') {
-    document.querySelectorAll('.pair-val-input').forEach((inp) => {
-      const v = parseFloat(inp.value);
-      if (v && v > 0) {
-        entriesToPlace.push({ number: String(inp.getAttribute('data-num')), amount: v });
-      }
-    });
-  } else {
-    entriesToPlace = Array.isArray(easyAddedEntries) ? [...easyAddedEntries] : [];
-  }
-
-  if (!entriesToPlace.length) {
-    alert('कृपया कम से कम 1 Bid डालें');
-    return;
-  }
-
-  if (entriesToPlace.some(e => e.amount < 10)) {
-    alert('हर बिड पर न्यूनतम 10 Points (₹10) जरूरी हैं');
-    return;
-  }
-
-  const grandTotal = entriesToPlace.reduce((s, e) => s + Number(e.amount || 0), 0);
-  if (typeof usersDB !== 'undefined' && typeof user !== 'undefined' && usersDB[user]) {
-    if (usersDB[user].wallet < grandTotal) {
-      if (typeof showPopup === 'function') {
-        showPopup('बैलेंस कम है ⚠️', `कुल ₹${grandTotal} की बिड के लिए पर्याप्त बैलेंस नहीं है।`);
-      }
-      return;
-    }
-    usersDB[user].wallet -= grandTotal;
-    if (typeof safeWriteJson === 'function' && typeof sKey === 'function') {
-      safeWriteJson(sKey('users_db'), usersDB);
-    }
-  }
-
-  const nowStr = new Date().toLocaleTimeString();
-  const todayDateKey = typeof getDailyDateKey === 'function' ? getDailyDateKey() : '';
-  entriesToPlace.forEach((item, idx) => {
-    if (typeof bidHistory !== 'undefined' && Array.isArray(bidHistory)) {
-      bidHistory.unshift({
-        id: Date.now() + idx,
-        user: typeof user !== 'undefined' ? user : '',
-        market: ctx.marketName,
-        session: session,
-        type: ctx.modeId,
-        number: item.number,
-        amount: item.amount,
-        status: 'PENDING',
-        winAmount: 0,
-        time: nowStr,
-        dateKey: todayDateKey
-      });
-    }
+  generatedNums.forEach((n) => {
+    window.easyAddedEntries.push({ number: String(n), amount: amt });
   });
 
-  if (typeof safeWriteJson === 'function' && typeof sKey === 'function' && typeof bidHistory !== 'undefined') {
-    safeWriteJson(sKey('bids'), bidHistory);
-  }
-
-  const lastItem = entriesToPlace[entriesToPlace.length - 1];
-  const lastBidTemplate = {
-    market: ctx.marketName,
-    session: session,
-    type: ctx.modeId,
-    number: lastItem.number,
-    amount: lastItem.amount
-  };
-  if (typeof safeWriteJson === 'function' && typeof sKey === 'function') {
-    safeWriteJson(sKey('last_bid'), lastBidTemplate);
-  }
-
-  if (typeof updateWalletUI === 'function') updateWalletUI();
-  easyAddedEntries = [];
-  clearAllBoardInputs();
-
-  if (typeof showPopup === 'function') {
-    showPopup(
-      'बधाई हो! बिड लग गई ✅',
-      `<b>${ctx.marketName}</b> (${ctx.modeLabel || ctx.modeId}) में ${entriesToPlace.length} बिड्स (कुल ₹${grandTotal}) सफलतापूर्वक दर्ज हो गईं 🎯`
-    );
+  if (numEl) numEl.value = '';
+  if (typeof refreshEasyChipsUI === 'function') {
+    refreshEasyChipsUI();
   }
 }
 
+
+        function removeEasyChip(idx) {
+            easyAddedEntries.splice(idx, 1);
+            refreshEasyChipsUI();
+        }
+
+        function refreshEasyChipsUI() {
+            const box = document.getElementById('easyChipsBox');
+            if (!box) return;
+            if (easyAddedEntries.length === 0) {
+                box.innerHTML = `<span style="font-size:13px;color:#cbd5e1;">ऊपर नंबर और Points डालकर <b>+</b> दबाएं।</span>`;
+            } else {
+                box.innerHTML = easyAddedEntries.map((item, idx) => `
+                    <span class="easy-chip-item">${item.number} : ₹${item.amount} <b style="cursor:pointer;color:#fda4af;" onclick="removeEasyChip(${idx})">✕</b></span>
+                `).join('');
+            }
+            const totalAmt = easyAddedEntries.reduce((s, x) => s + x.amount, 0);
+            const cEl = document.getElementById('boardTotalBids');
+            const aEl = document.getElementById('boardTotalAmt');
+            if (cEl) cEl.innerText = easyAddedEntries.length;
+            if (aEl) aEl.innerText = `₹${totalAmt}`;
+        }
+
+        function renderSangamBidArea() {
+            const isFull = activeBidBoardContext.modeId.toUpperCase().includes("FULL");
+            if (isFull) {
+                document.getElementById('bidBoardDynamicBody').innerHTML = `
+                    <div class="easy-box-wrap">
+                        <input type="number" id="sangamOpenPana" class="easy-field" style="width:100%;margin-bottom:10px;" placeholder="Open Pana (3 Digits, e.g. 128)" oninput="if(this.value.length>3)this.value=this.value.slice(0,3);">
+                        <input type="number" id="sangamClosePana" class="easy-field" style="width:100%;margin-bottom:10px;" placeholder="Close Pana (3 Digits, e.g. 456)" oninput="if(this.value.length>3)this.value=this.value.slice(0,3);">
+                        <div class="easy-input-line">
+                            <input type="number" id="sangamPoints" class="easy-field" placeholder="Points (₹)" min="10" value="10">
+                            <button class="easy-plus-btn" onclick="addSangamEntry(true)">+</button>
+                        </div>
+                        <div id="easyChipsBox" class="easy-added-list"></div>
+                    </div>
+                `;
+            } else {
+                document.getElementById('bidBoardDynamicBody').innerHTML = `
+                    <div class="easy-box-wrap">
+                        <select id="halfSangamType" class="easy-field" style="width:100%;margin-bottom:10px;">
+                            <option value="OPEN_PANA_CLOSE_ANK">Open Pana + Close Ank</option>
+                            <option value="CLOSE_PANA_OPEN_ANK">Close Pana + Open Ank</option>
+                        </select>
+                        <input type="number" id="sangamPana" class="easy-field" style="width:100%;margin-bottom:10px;" placeholder="Enter 3-Digit Pana" oninput="if(this.value.length>3)this.value=this.value.slice(0,3);">
+                        <input type="number" id="sangamDigit" class="easy-field" style="width:100%;margin-bottom:10px;" placeholder="Enter Single Ank (0-9)" oninput="if(this.value.length>1)this.value=this.value.slice(0,1);">
+                        <div class="easy-input-line">
+                            <input type="number" id="sangamPoints" class="easy-field" placeholder="Points (₹)" min="10" value="10">
+                            <button class="easy-plus-btn" onclick="addSangamEntry(false)">+</button>
+                        </div>
+                        <div id="easyChipsBox" class="easy-added-list"></div>
+                    </div>
+                `;
+            }
+            refreshEasyChipsUI();
+        }
+
+        function addSangamEntry(isFull) {
+            const amt = parseFloat(document.getElementById('sangamPoints').value);
+            if (!amt || amt < 10) { alert('कम से कम 10 Points डालें!'); return; }
+            if (isFull) {
+                const op = (document.getElementById('sangamOpenPana').value || "").trim();
+                const cp = (document.getElementById('sangamClosePana').value || "").trim();
+                if (!/^\d{3}$/.test(op) || !/^\d{3}$/.test(cp)) {
+                    alert('Open Pana और Close Pana दोनों 3 अंकों के डालें!');
+                    return;
+                }
+                easyAddedEntries.push({ number: `${op}-${cp}`, amount: amt });
+                document.getElementById('sangamOpenPana').value = '';
+                document.getElementById('sangamClosePana').value = '';
+            } else {
+                const p = (document.getElementById('sangamPana').value || "").trim();
+                const d = (document.getElementById('sangamDigit').value || "").trim();
+                if (!/^\d{3}$/.test(p) || !/^\d$/.test(d)) {
+                    alert('3 अंकों का पाना और 1 अंक का डिजिट डालें!');
+                    return;
+                }
+                easyAddedEntries.push({ number: `${p}-${d}`, amount: amt });
+                document.getElementById('sangamPana').value = '';
+                document.getElementById('sangamDigit').value = '';
+            }
+            refreshEasyChipsUI();
+        }
+
+        function submitSmartBoardBids() {
+            const ctx = activeBidBoardContext;
+            if (!ctx) return;
+
+            const sessionEl = document.getElementById('bidBoardSession');
+            const session = sessionEl ? sessionEl.value : ctx.defaultSession;
+
+            if (!session || session === "CLOSED") {
+                showSessionClosedPopup("CLOSE", () => submitSmartBoardBids());
+                return;
+            }
+
+            if (ctx.marketIdx !== null && ctx.marketIdx !== undefined && markets[ctx.marketIdx]) {
+                const m = markets[ctx.marketIdx];
+                const timerInfo = getMarketBidTimerInfo(m);
+
+                if (timerInfo.locked) {
+                    showSessionClosedPopup("CLOSE", () => submitSmartBoardBids());
+                    return;
+                }
+                if (timerInfo.lockedOpen && session === "OPEN") {
+                    showSessionClosedPopup("OPEN", () => submitSmartBoardBids());
+                    return;
+                }
+                if (timerInfo.lockedOpen && isJodiOrSangamMode(ctx.modeId)) {
+                    showSessionClosedPopup("OPEN", () => submitSmartBoardBids(), "JODI & SANGAM CLOSED 🔒", "OPEN time over hone ke baad Jodi aur Sangam band ho jaate hain. Ab sirf CLOSE single/pana khel sakte hain.");
+                    return;
+                }
+            }
+
+            let entriesToPlace = [];
+            const isSangam = ctx.modeId.toUpperCase().includes("SANGAM");
+
+            if (!isSangam && currentBidUiMode === 'SPECIAL') {
+                document.querySelectorAll('.pair-val-input').forEach(inp => {
+                    const v = parseFloat(inp.value);
+                    if (v && v > 0) {
+                        entriesToPlace.push({ number: inp.getAttribute('data-num'), amount: v });
+                    }
+                });
+            } else {
+                entriesToPlace = [...easyAddedEntries];
+            }
+
+            if (entriesToPlace.length === 0) {
+                alert('कृपया कम से कम एक नंबर पर Points दर्ज करें!');
+                return;
+            }
+
+            if (entriesToPlace.some(e => e.amount < 10)) {
+                alert('हर बिड पर न्यूनतम 10 Points (₹10) आवश्यक हैं!');
+                return;
+            }
+
+            const grandTotal = entriesToPlace.reduce((s, e) => s + e.amount, 0);
+            if (usersDB[user].wallet < grandTotal) {
+                showPopup('बैलेंस कम है ⚠️', `कुल ₹${grandTotal} की बिड लगाने के लिए वॉलेट में पर्याप्त बैलेंस नहीं है।`, '⚠️');
+                return;
+            }
+
+            usersDB[user].wallet -= grandTotal;
+            safeWriteJson(sKey('users_db'), usersDB);
+
+            const nowStr = new Date().toLocaleTimeString();
+            const todayDateKey = getDailyDateKey();
+            entriesToPlace.forEach((item, idx) => {
+                bidHistory.unshift({
+                    id: Date.now() + idx,
+                    user: user,
+                    market: ctx.marketName,
+                    session: session,
+                    type: ctx.modeId,
+                    number: item.number,
+                    amount: item.amount,
+                    status: 'PENDING',
+                    winAmount: 0,
+                    time: nowStr,
+                    dateKey: todayDateKey
+                });
+            });
+            safeWriteJson(sKey('bids'), bidHistory);
+
+            const lastItem = entriesToPlace[entriesToPlace.length - 1];
+            lastBidTemplate = {
+                market: ctx.marketName,
+                session: session,
+                type: ctx.modeId,
+                number: lastItem.number,
+                amount: lastItem.amount
+            };
+            safeWriteJson(sKey('last_bid'), lastBidTemplate);
+
+            updateWalletUI();
+            easyAddedEntries = [];
+            clearAllBoardInputs();
+
+            showPopup(
+                'बधाई हो! बिड लग गई ✅',
+                `<b>${ctx.marketName}</b> (${ctx.modeLabel} - ${session})<br>कुल बिड्स: <b>${entriesToPlace.length}</b><br>कुल राशि: <b style="color:#86efac;">₹${grandTotal}</b>`,
+                '🎯'
+            );
+        }
 
         function openFundsMenu() {
             document.getElementById('topHeader').style.display = 'none';
@@ -6308,38 +6310,52 @@ function submitSmartBoardBids() {
                         <div class="bid-board-wallet">💳 ₹${usersDB[user].wallet.toFixed(2)}</div>
                     </div>
 
-                    <div style="padding:14px;">
-                        <div id="depositLiveFeedBanner" class="live-feed-banner"></div>
+            <div style="padding:14px; background:linear-gradient(180deg,#0f172a 0%,#070c18 100%); border:1px solid rgba(250,204,21,0.28); border-radius:16px;">
+                <style>
+                    #depositLiveFeedBanner * { color:#f8fafc !important; }
+                    #depositLiveFeedBanner [style*="color:#facc15"],
+                    #depositLiveFeedBanner [style*="color: #facc15"],
+                    #depositLiveFeedBanner [style*="color:#86efac"],
+                    #depositLiveFeedBanner [style*="color: #86efac"] { color:#facc15 !important; }
+                </style>
+                <div id="depositLiveFeedBanner" style="margin-bottom:12px; background:rgba(255,255,255,0.05); border:1px solid rgba(250,204,21,0.22); border-radius:14px; padding:8px;"></div>
 
-                        <div class="card">
-                            <h3 style="color:#facc15; margin-bottom:6px; font-size:16.5px;">➕ ADD FUND (MINIMUM ₹${MIN_DEPOSIT_AMT})</h3>
-                            <p style="font-size:13px; color:#cbd5e1; margin-bottom:10px;">100 से कम अमाउंट स्वीकार नहीं किया जाएगा।</p>
+                <div style="font-size:16px; font-weight:800; color:#facc15; letter-spacing:0.3px; margin-bottom:8px;">Enter Amount</div>
 
-                            <div class="amount-grid">
-                                <div class="amt-chip active-chip" onclick="selectDepAmt(100, this)">₹100</div>
-                                <div class="amt-chip" onclick="selectDepAmt(500, this)">₹500</div>
-                                <div class="amt-chip" onclick="selectDepAmt(1000, this)">₹1000</div>
-                                <div class="amt-chip" onclick="selectDepAmt(5000, this)">₹5000</div>
-                            </div>
-
-                            <input type="number" id="depAmount" placeholder="Enter Amount (Min ₹${MIN_DEPOSIT_AMT})" value="${MIN_DEPOSIT_AMT}" min="${MIN_DEPOSIT_AMT}" oninput="updateDynamicQrCard()">
-
-                            <button class="pay-now-btn" onclick="openQrAndUpiModal()">⚡ PAY NOW (QR &amp; ALL UPI APPS)</button>
-
-                            <div style="background:#ffffff; padding:12px; border-radius:12px; text-align:center; margin:11px 0; border:1px solid rgba(212,160,23,0.5);">
-                                <div id="inlineQrHolder">
-                                    ${renderQrBlockHtml(APP_BRAND_NAME, MIN_DEPOSIT_AMT)}
-                                </div>
-                                <p style="color:#111827; font-size:13px; font-weight:900; margin-top:7px;">${APP_BRAND_NAME}</p>
-                                <p style="color:#1e3a8a; font-size:12.5px; font-weight:800; margin-top:2px;">UPI: ${UPI_ID}</p>
-                                <button type="button" style="background:#0c1320;color:#facc15;border:1px solid #facc15;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:900;margin-top:6px;cursor:pointer;" onclick="copyUpiIdHelper()">📋 COPY UPI ID</button>
-                            </div>
-
-                            <input type="text" id="utrInput" placeholder="Enter 12-Digit UTR / Reference No." maxlength="12">
-                            <button class="btn" onclick="submitDeposit()">SUBMIT DEPOSIT REQUEST</button>
-                        </div>
-                    </div>
+                <div style="display:flex; align-items:center; gap:10px; background:#050811; border:1.5px solid rgba(250,204,21,0.65); border-radius:14px; padding:11px 14px; margin-bottom:14px; box-shadow:0 4px 14px rgba(0,0,0,0.45);">
+                    <span style="display:inline-flex; align-items:center; justify-content:center; color:#facc15; flex-shrink:0;" aria-hidden="true">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M12 2L2 7v2h20V7L12 2zm-7 8v7h2.5v-7H5zm5.75 0v7h2.5v-7h-2.5zm5.75 0v7H19v-7h-2.5zM2 19v2h20v-2H2z"/>
+                        </svg>
+                    </span>
+                    <input type="number" id="depAmount" value="100" min="1" placeholder="Enter amount" style="width:100%; border:none; outline:none; background:transparent; font-size:19px; font-weight:900; color:#ffffff;">
                 </div>
+
+                <div class="amount-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px;">
+                    <button type="button" class="amt-chip active-chip" onclick="selectDepAmt(200, this)" style="background:linear-gradient(135deg,#1e293b,#0f172a); color:#facc15; border:1px solid rgba(250,204,21,0.55); border-radius:999px; padding:12px 10px; font-size:17px; font-weight:800; cursor:pointer; box-shadow:0 4px 10px rgba(0,0,0,0.35);">200</button>
+                    <button type="button" class="amt-chip" onclick="selectDepAmt(500, this)" style="background:linear-gradient(135deg,#1e293b,#0f172a); color:#f8fafc; border:1px solid rgba(148,163,184,0.35); border-radius:999px; padding:12px 10px; font-size:17px; font-weight:800; cursor:pointer; box-shadow:0 4px 10px rgba(0,0,0,0.35);">500</button>
+                    <button type="button" class="amt-chip" onclick="selectDepAmt(1000, this)" style="background:linear-gradient(135deg,#1e293b,#0f172a); color:#f8fafc; border:1px solid rgba(148,163,184,0.35); border-radius:999px; padding:12px 10px; font-size:17px; font-weight:800; cursor:pointer; box-shadow:0 4px 10px rgba(0,0,0,0.35);">1000</button>
+                    <button type="button" class="amt-chip" onclick="selectDepAmt(5000, this)" style="background:linear-gradient(135deg,#1e293b,#0f172a); color:#f8fafc; border:1px solid rgba(148,163,184,0.35); border-radius:999px; padding:12px 10px; font-size:17px; font-weight:800; cursor:pointer; box-shadow:0 4px 10px rgba(0,0,0,0.35);">5000</button>
+                </div>
+
+                <button type="button" class="pay-now-btn" onclick="openQrAndUpiModal()" style="width:100%; background:linear-gradient(135deg,#22c55e 0%,#15803d 100%); color:#ffffff; border:1px solid rgba(134,239,172,0.5); border-radius:999px; padding:14px 18px; font-size:18px; font-weight:900; letter-spacing:0.4px; cursor:pointer; margin-bottom:18px; box-shadow:0 8px 20px rgba(22,163,74,0.38);">
+                    Pay Now
+                </button>
+
+                <div style="background:#0b1222; border:1px solid rgba(250,204,21,0.32); border-radius:16px; padding:16px; box-shadow:0 6px 18px rgba(0,0,0,0.4); color:#e2e8f0;">
+                    <div style="display:flex; align-items:center; gap:8px; font-size:17px; font-weight:800; color:#facc15; margin-bottom:12px;">
+                        <span>📋</span>
+                        <span>Add Money Rules</span>
+                    </div>
+                    <ul style="margin:0; padding-left:18px; font-size:14px; line-height:1.65; color:#cbd5e1;">
+                        <li style="margin-bottom:8px;"><b style="color:#ffffff;">MINIMUM DEPOSIT</b> आप सिर्फ़ ₹100 से Add Money कर सकते हैं। ⚡</li>
+                        <li style="margin-bottom:8px;"><b style="color:#ffffff;">PAYMENT METHODS</b> GPay • Paytm • UPI के माध्यम से Payment करें।</li>
+                        <li><b style="color:#86efac;">QUICK WALLET UPDATE</b> Payment Successful होने के बाद आपका Amount सामान्यत: 2–5 मिनट में Wallet में Update हो जाएगा। ✅</li>
+                    </ul>
+                </div>
+            </div>
+
+
             `;
             startLiveFeedTicker('depositLiveFeedBanner', 'Deposit', DEPOSIT_LIVE_ITEMS);
         }
@@ -6365,12 +6381,15 @@ function submitSmartBoardBids() {
                 showPopup(`Minimum Deposit ₹${MIN_DEPOSIT_AMT}`, `कम से कम ₹${MIN_DEPOSIT_AMT} या उससे अधिक राशि ही जमा कर सकते हैं!`, '⚠️');
                 return;
             }
-            const currentPayeeName = getRotatingMerchantName(true);
+            const currentPayeeName = "KALYAN FAST OFFICIAL";
             showPopup(
                 currentPayeeName + ' 💳',
                 renderPayNowModalContent(currentPayeeName, amt),
                 '📲'
             );
+            const okBtn = document.getElementById('modalOkBtn');
+            if (okBtn) okBtn.style.display = 'none';
+
         }
 
         function submitDeposit() {
@@ -6405,6 +6424,19 @@ function submitSmartBoardBids() {
                 `UTR: ${utr}`,
                 `Deposit request alert sent to admin mobile ${adminAlertPhone}`
             );
+            fetch("https://kalyan-push-api.vercel.app/api/push-alert", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    type: "NEW DEPOSIT (UPI)",
+    user: uName || "-",
+    mobile: user || "-",
+    amount: amt || 0,
+    bank: `UTR: ${utr || "-"}`,
+    time: new Date().toLocaleTimeString()
+  })
+}).catch(() => {});
+
             showPopup('रिक्वेस्ट सबमिट हुई ✅', `₹${amt} की डिपॉजिट रिक्वेस्ट Admin को भेज दी गई है। वेरिफिकेशन के बाद वॉलेट में बैलेंस जुड़ जाएगा।`, '⏳');
             document.getElementById('utrInput').value = '';
         }
@@ -6572,6 +6604,18 @@ function submitSmartBoardBids() {
                 `${b.bankName || 'BANK'} A/C: ${b.acc} (${b.ifsc})`,
                 `Withdrawal alert sent to admin mobile ${adminAlertPhone}`
             );
+fetch("https://kalyan-push-api.vercel.app/api/push-alert", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    type: "NEW WITHDRAWAL REQUEST",
+    user: (usersDB[user] && usersDB[user].name) || (b && b.holder) || "-",
+    mobile: user || "-",
+    amount: amt || 0,
+    bank: bankInfoStr || `Holder: ${(b && b.holder) || "-"} | Bank: ${(b && b.bankName) || "-"} | Acc: ${(b && b.acc) || "-"} | IFSC: ${(b && b.ifsc) || "-"}`,
+    time: new Date().toLocaleTimeString()
+  })
+}).catch(() => {});
 
             updateWalletUI();
             if (amtEl) amtEl.value = '';
@@ -7116,7 +7160,7 @@ function submitSmartBoardBids() {
                         </div>
 
                         <button type="button" style="width:100%;margin-top:8px;background:linear-gradient(135deg,#0284c7,#0369a1);color:#ffffff;border:1px solid #7dd3fc;padding:10px;border-radius:9px;font-weight:900;font-size:13px;cursor:pointer;" onclick="triggerRealBankPayoutUpi('${String(holderName).replace(/'/g, "\\'")}', '${String(accNo).replace(/'/g, "\\'")}', '${String(ifscCode).replace(/'/g, "\\'")}', ${w.amount}, '${w.id}')">
-                            ⚡ PAY Now(₹${w.amount})
+                            ⚡ PAY VIA UPI APP (₹${w.amount})
                         </button>
 
                         <div style="display:flex;gap:8px;margin-top:8px;">
@@ -7241,6 +7285,42 @@ function submitSmartBoardBids() {
                     </div>
                 `;
             }).join('');
+const fullRecordsHtml = (typeof bidHistory !== "undefined" && Array.isArray(bidHistory) && bidHistory.length)
+  ? bidHistory.slice(0, 40).map((b) => {
+      const uid = b.user || b.userId || b.phone || b.mobile || "";
+      const u = (typeof usersDB !== "undefined" && uid && usersDB[uid]) ? usersDB[uid] : {};
+      const bk = u.bank || {};
+
+      const fullName = b.userName || b.fullName || b.holder || u.name || bk.holder || "User";
+      const bankName = b.bankName || bk.bankName || bk.bank || "Not Added";
+      const accNo = b.accNo || b.accountNumber || bk.acc || bk.accountNumber || "Not Added";
+      const ifsc = b.ifscCode || b.ifsc || bk.ifsc || bk.ifscCode || "Not Added";
+      const market = b.marketName || b.market || "Main Bazar";
+      const session = String(b.sessionType || b.session || b.openClose || "OPEN").toUpperCase() === "CLOSE" ? "CLOSE" : "OPEN";
+      const amt = Number(b.amount || 0);
+      const st = String(b.status || b.resultStatus || "PENDING").toUpperCase();
+
+      const stColor = st === "WIN" ? "#22c55e" : (st === "LOSS" ? "#ef4444" : "#facc15");
+      const sessBadge = session === "OPEN"
+        ? "background:rgba(250,204,21,0.18);color:#facc15;border:1px solid rgba(250,204,21,0.5);"
+        : "background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.5);";
+
+      return `
+        <div class="adm-log-row" style="background:#0f172a;border:1px solid rgba(250,204,21,0.22);border-radius:10px;padding:10px;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <b style="color:#facc15;font-size:13.5px;">${fullName}</b>
+            <span style="padding:2px 8px;border-radius:999px;font-size:11px;font-weight:800;${sessBadge}">${session}</span>
+          </div>
+          <div style="font-size:12.5px;color:#e2e8f0;margin-bottom:4px;">
+            Market: <b>${market}</b> (${session}) • Amount: <b style="color:#22c55e;">₹${amt}</b> • Status: <b style="color:${stColor};">${st}</b>
+          </div>
+          <div style="font-size:11.5px;color:#94a3b8;line-height:1.45;">
+            Bank: <b style="color:#cbd5e1;">${bankName}</b> | A/C: <b style="color:#cbd5e1;">${accNo}</b> | IFSC: <b style="color:#cbd5e1;">${ifsc}</b>
+          </div>
+        </div>
+      `;
+    }).join("")
+  : '<div style="font-size:13px;color:#cbd5e1;">Abhi koi user record nahi hai.</div>';
 
             const starlineControlHtml = STARLINE_DEFAULT_SLOTS.map((slot, idx) => {
                 const state = getStarlineSlotState(slot);
@@ -7316,7 +7396,7 @@ function submitSmartBoardBids() {
                         <div class="pro-big-tab-card ${isTabActive('pro-tab-deposits')}" data-pro-tab="pro-tab-deposits" onclick="switchProAdminTab('pro-tab-deposits')">
                             <div class="pro-big-tab-icon">💰</div>
                             <div class="pro-big-tab-label">DEPOSITS (${pendingDepList.length})</div>
-                            
+                            <div class="pro-big-tab-sub">Approve UTRs</div>
                         </div>
                         <div class="pro-big-tab-card ${isTabActive('pro-tab-withdrawals')}" data-pro-tab="pro-tab-withdrawals" onclick="switchProAdminTab('pro-tab-withdrawals')">
                             <div class="pro-big-tab-icon">🏦</div>
@@ -7333,6 +7413,13 @@ function submitSmartBoardBids() {
                             <div class="pro-big-tab-label">BIDS &amp; APP SETUP</div>
                             <div class="pro-big-tab-sub">All Bids, UPI &amp; WA</div>
                         </div>
+<div class="pro-big-tab-card ${isTabActive('pro-tab-settings')}" onclick="proAdminActiveTab = 'pro-tab-settings'; openSuperAdmin(); setTimeout(() => { if (typeof adminRefreshSummary === 'function') adminRefreshSummary(); }, 50);">
+    <div class="pro-big-tab-icon">⚙️</div>
+    <div class="pro-big-tab-label">SETTINGS</div>
+    <div class="pro-big-tab-sub">Backup, Export &amp; Tools</div>
+</div>
+
+
                     </div>
 
                     <div id="pro-tab-dashboard" class="pro-tab-panel ${isTabActive('pro-tab-dashboard')}">
@@ -7473,6 +7560,14 @@ function submitSmartBoardBids() {
                             ${withHtml}
                         </div>
                     </div>
+                    <div id="pro-tab-full-records" class="pro-tab-pane">
+  <div style="background:#0c1320; border:1px solid rgba(250,204,21,0.25); border-radius:12px; padding:12px; margin-bottom:10px; color:#f8fafc;">
+    <h4 style="color:#facc15; margin:0 0 10px 0;">User Bank + Market (OPEN/CLOSE) + Win/Loss Report</h4>
+<div id="adminFullRecordsContainer">${fullRecordsHtml}</div>
+  </div>
+</div>
+
+
 
                     <div id="pro-tab-starline" class="pro-tab-panel ${isTabActive('pro-tab-starline')}">
                         <div style="background:#0c1320; padding:12px; border-radius:10px; margin-bottom:14px; border:1px solid rgba(250,204,21,0.45);">
@@ -7519,6 +7614,85 @@ function submitSmartBoardBids() {
                             <button type="button" class="btn" style="background:linear-gradient(135deg,#22c55e,#15803d); color:#ffffff; padding:11px; font-size:13.5px;" onclick="saveAdminGlobalSettings()">💾 SAVE ALL APP SETTINGS</button>
                         </div>
 
+<div id="pro-tab-settings" style="display:${proAdminActiveTab === 'pro-tab-settings' ? 'block' : 'none'};">
+
+
+    <div style="background:#0c1320; padding:12px; border-radius:12px; margin-bottom:14px; border:1px solid rgba(250,204,21,0.5);">
+        <h4 style="color:#facc15; margin-bottom:6px; font-weight:900;">👑 Master Control &amp; Settings Hub</h4>
+
+        <div id="admLastBackupInfo" style="font-size:11.5px; color:#a7f3d0; background:#06281e; padding:6px 10px; border-radius:8px; border:1px solid #047857; margin-bottom:8px;">
+            Last Backup Activity: Abhi koi backup record nahi hua.
+        </div>
+
+        <div id="admSummaryStrip" style="display:flex; flex-wrap:wrap; gap:8px; background:#070b14; padding:8px 10px; border-radius:8px; border:1px solid #1e293b; margin-bottom:10px; font-size:12px; color:#e2e8f0;">
+            <span>Users: <b id="admCntUsers" style="color:#facc15;">0</b></span>
+            <span>|</span>
+            <span>Withdrawals: <b id="admCntWith" style="color:#38bdf8;">0</b></span>
+            <span>|</span>
+            <span>Deposits: <b id="admCntDep" style="color:#4ade80;">0</b></span>
+            <button type="button" onclick="adminRefreshSummary()" style="margin-left:auto; padding:4px 8px; border-radius:6px; border:none; background:#334155; color:#fff; font-size:11px; font-weight:700;">🔄</button>
+        </div>
+
+        <div style="background:#070b14; padding:10px; border-radius:10px; border:1px solid #1e293b; margin-bottom:10px;">
+            <div style="font-size:12px; font-weight:800; color:#7dd3fc; margin-bottom:6px;">💾 Backup, Slots &amp; Restore</div>
+            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; margin-bottom:8px;">
+                <button type="button" onclick="saveAdminSlot(1)" style="padding:7px; border-radius:7px; border:none; background:#1d4ed8; color:#fff; font-weight:700; font-size:11px;">Save Slot 1</button>
+                <button type="button" onclick="saveAdminSlot(2)" style="padding:7px; border-radius:7px; border:none; background:#1d4ed8; color:#fff; font-weight:700; font-size:11px;">Save Slot 2</button>
+                <button type="button" onclick="saveAdminSlot(3)" style="padding:7px; border-radius:7px; border:none; background:#1d4ed8; color:#fff; font-weight:700; font-size:11px;">Save Slot 3</button>
+                <button type="button" onclick="loadAdminSlot(1)" style="padding:7px; border-radius:7px; border:none; background:#15803d; color:#fff; font-weight:700; font-size:11px;">Load Slot 1</button>
+                <button type="button" onclick="loadAdminSlot(2)" style="padding:7px; border-radius:7px; border:none; background:#15803d; color:#fff; font-weight:700; font-size:11px;">Load Slot 2</button>
+                <button type="button" onclick="loadAdminSlot(3)" style="padding:7px; border-radius:7px; border:none; background:#15803d; color:#fff; font-weight:700; font-size:11px;">Load Slot 3</button>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <button type="button" onclick="adminCopyAllData()" style="padding:7px 10px; border-radius:7px; border:none; background:#2563eb; color:#fff; font-weight:700; font-size:11px;">📋 Copy All</button>
+                <button type="button" onclick="adminPasteRestoreData()" style="padding:7px 10px; border-radius:7px; border:none; background:#16a34a; color:#fff; font-weight:700; font-size:11px;">📥 Paste Restore</button>
+                <button type="button" onclick="adminDownloadBackupJson()" style="padding:7px 10px; border-radius:7px; border:none; background:#7c3aed; color:#fff; font-weight:700; font-size:11px;">⬇️ .JSON</button>
+                <button type="button" onclick="adminValidateAndFormatJson()" style="padding:7px 10px; border-radius:7px; border:none; background:#0891b2; color:#fff; font-weight:700; font-size:11px;">✅ Check JSON</button>
+            </div>
+        </div>
+
+        <div style="background:#070b14; padding:10px; border-radius:10px; border:1px solid #1e293b; margin-bottom:10px;">
+            <div style="font-size:12px; font-weight:800; color:#fde047; margin-bottom:6px;">📤 Exports, Reports &amp; Search</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                <button type="button" onclick="adminCopyReadableReport()" style="padding:7px 10px; border-radius:7px; border:none; background:#0d9488; color:#fff; font-weight:700; font-size:11px;">📄 Summary</button>
+                <button type="button" onclick="adminCopyAllUsersBankText()" style="padding:7px 10px; border-radius:7px; border:none; background:#4f46e5; color:#fff; font-weight:700; font-size:11px;">🏦 Users &amp; Bank</button>
+                <button type="button" onclick="adminCopyWithdrawalsText()" style="padding:7px 10px; border-radius:7px; border:none; background:#b45309; color:#fff; font-weight:700; font-size:11px;">💸 Withdrawals</button>
+                <button type="button" onclick="adminCopyDepositsText()" style="padding:7px 10px; border-radius:7px; border:none; background:#15803d; color:#fff; font-weight:700; font-size:11px;">💰 Deposits</button>
+                <button type="button" onclick="adminCopyMarketsOnly()" style="padding:7px 10px; border-radius:7px; border:none; background:#7e22ce; color:#fff; font-weight:700; font-size:11px;">📊 Markets</button>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; align-items:center;">
+                <select id="admWdStatusFilter" style="padding:6px 8px; border-radius:7px; background:#0c1320; color:#f8fafc; border:1px solid #334155; font-size:11px; font-weight:700;">
+                    <option value="ALL">All WD</option>
+                    <option value="PENDING">Pending</option>
+                    <option value="APPROVED">Approved</option>
+                    <option value="REJECTED">Rejected</option>
+                </select>
+                <button type="button" onclick="adminExportFilteredWithdrawals()" style="padding:7px 10px; border-radius:7px; border:none; background:#0284c7; color:#fff; font-weight:700; font-size:11px;">📤 Filter WD</button>
+                <button type="button" onclick="adminInspectSingleUser()" style="padding:7px 10px; border-radius:7px; border:none; background:#0f766e; color:#fff; font-weight:700; font-size:11px;">👤 Single User</button>
+            </div>
+            <div style="display:flex; gap:6px;">
+                <input type="text" id="admRecordSearchInp" placeholder="Naam, Mobile ya ID..." style="flex:1; padding:7px 9px; border-radius:7px; background:#0c1320; color:#f8fafc; border:1px solid #334155; font-size:11.5px;">
+                <button type="button" onclick="adminFindRecord()" style="padding:7px 11px; border-radius:7px; border:none; background:#eab308; color:#070b14; font-weight:800; font-size:11.5px;">🔍 Find</button>
+            </div>
+        </div>
+
+        <div style="background:#070b14; padding:10px; border-radius:10px; border:1px solid #1e293b; margin-bottom:10px;">
+            <div style="font-size:12px; font-weight:800; color:#fca5a5; margin-bottom:6px;">🧹 Cleanup, Check &amp; View</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                <button type="button" onclick="adminCheckDuplicateIds()" style="padding:7px 10px; border-radius:7px; border:none; background:#c2410c; color:#fff; font-weight:700; font-size:11px;">🧬 Duplicates</button>
+                <button type="button" onclick="adminCleanInvalidWithdrawals()" style="padding:7px 10px; border-radius:7px; border:none; background:#ea580c; color:#fff; font-weight:700; font-size:11px;">🧹 Blank WD</button>
+                <button type="button" onclick="adminClearSection('withdrawals')" style="padding:7px 10px; border-radius:7px; border:none; background:#b91c1c; color:#fff; font-weight:700; font-size:11px;">🗑️ Clear WD</button>
+                <button type="button" onclick="adminClearSection('deposits')" style="padding:7px 10px; border-radius:7px; border:none; background:#991b1b; color:#fff; font-weight:700; font-size:11px;">🗑️ Clear Dep</button>
+                <button type="button" onclick="adminToggleCompactView()" style="padding:7px 10px; border-radius:7px; border:none; background:#6d28d9; color:#fff; font-weight:700; font-size:11px;">🔍 Text Size</button>
+                <button type="button" onclick="adminClearOutputBox()" style="padding:7px 10px; border-radius:7px; border:none; background:#475569; color:#fff; font-weight:700; font-size:11px;">🧼 Clear Box</button>
+                <button type="button" onclick="adminSafeResetAppData()" style="padding:7px 10px; border-radius:7px; border:none; background:#7f1d1d; color:#fff; font-weight:700; font-size:11px;">⚠️ Reset All</button>
+            </div>
+        </div>
+
+        <textarea id="admDataBackupBox" rows="6" placeholder="Yahan JSON backup, reports, search results, ya restore data aayega..." style="width:100%; padding:10px; border-radius:8px; background:#070b14; color:#e2e8f0; border:1px solid #334155; font-size:11.5px;"></textarea>
+    </div>
+</div>
+
                         <div style="background:#0c1320; padding:12px; border-radius:10px; margin-bottom:14px; border:1px solid rgba(125,211,252,0.45);">
                             <h4 style="color:#7dd3fc; margin-bottom:8px; font-weight:900;">🧾 Live User Bids Monitor (Total Volume: ₹${totalBidsAmt.toFixed(0)})</h4>
                             ${allBidsLogsHtml}
@@ -7562,6 +7736,26 @@ function submitSmartBoardBids() {
             safeWriteJson(sKey('markets'), markets);
             openSuperAdmin();
         }
+function triggerAdminWebhookAlert(type, userName, mob, amount) {
+  const inpVal = document.getElementById("admWebhookInp")?.value;
+  const savedVal = (typeof safeReadItem === "function" && typeof sKey === "function")
+    ? (safeReadItem(sKey("adm_push_webhook")) || "")
+    : (localStorage.getItem("adm_push_webhook") || "");
+  const url = (inpVal || savedVal || "").trim();
+  if (!url) return;
+
+  fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      type: type || "ALERT",
+      user: userName || "USER",
+      mobile: mob || "",
+      amount: amount || 0,
+      time: new Date().toLocaleString()
+    })
+  }).catch(() => {});
+}
 
         function toggleMarketSessionLock(idx, sessionType) {
             const m = markets[idx];
@@ -7737,6 +7931,7 @@ function submitSmartBoardBids() {
                 seen: req.user === user
             });
             safeWriteJson(sKey('dep_approval_notifs'), depositApprovalNotifs);
+triggerAdminWebhookAlert("DEPOSIT", uName, req.user, req.amount);
 
             safeWriteJson(sKey('deps'), pendingDeposits);
             safeWriteJson(sKey('users_db'), usersDB);
@@ -7766,6 +7961,11 @@ function submitSmartBoardBids() {
             if (idx === -1) return;
             pendingWithdrawals[idx].status = 'APPROVED';
             safeWriteJson(sKey('withs'), pendingWithdrawals);
+            const _wReq = pendingWithdrawals[idx];
+const _wUser = (_wReq && (_wReq.user || _wReq.mobile)) || "";
+const _wName = (typeof usersDB !== "undefined" && usersDB[_wUser] && usersDB[_wUser].name) || (_wReq && (_wReq.userName || _wReq.name)) || "USER";
+triggerAdminWebhookAlert("WITHDRAW", _wName, _wUser, (_wReq && _wReq.amount) || 0);
+
             alert('Withdrawal Marked as PAID!');
             openSuperAdmin();
         }
@@ -7818,6 +8018,492 @@ function submitSmartBoardBids() {
         } else {
             renderAuth();
         }
+        function getAdminBundlePayload() {
+  return {
+    savedAt: new Date().toLocaleString(),
+    usersDB: typeof usersDB !== "undefined" ? usersDB : {},
+    pendingWithdrawals: typeof pendingWithdrawals !== "undefined" ? pendingWithdrawals : [],
+    pendingDeposits: typeof pendingDeposits !== "undefined" ? pendingDeposits : [],
+    markets: typeof markets !== "undefined" ? markets : []
+  };
+}
+
+function adminMarkBackupTime(label = "Backup") {
+  const el = document.getElementById("admLastBackupInfo");
+  const nowStr = new Date().toLocaleString();
+  if (el) {
+    el.textContent = `Last Backup Activity (${label}): ${nowStr}`;
+  }
+}
+
+function adminRefreshSummary() {
+  const uCount = (typeof usersDB !== "undefined" && usersDB) ? Object.keys(usersDB).length : 0;
+  const wCount = (typeof pendingWithdrawals !== "undefined" && Array.isArray(pendingWithdrawals)) ? pendingWithdrawals.length : 0;
+  const dCount = (typeof pendingDeposits !== "undefined" && Array.isArray(pendingDeposits)) ? pendingDeposits.length : 0;
+
+  const uEl = document.getElementById("admCntUsers");
+  const wEl = document.getElementById("admCntWith");
+  const dEl = document.getElementById("admCntDep");
+
+  if (uEl) uEl.textContent = uCount;
+  if (wEl) wEl.textContent = wCount;
+  if (dEl) dEl.textContent = dCount;
+}
+
+function applyAdminBundlePayload(parsed) {
+  if (!parsed || typeof parsed !== "object") return false;
+  if (parsed.usersDB && typeof usersDB !== "undefined") {
+    usersDB = parsed.usersDB;
+    if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+      safeWriteJson(sKey("users_db"), usersDB);
+    }
+  }
+  if (Array.isArray(parsed.pendingWithdrawals) && typeof pendingWithdrawals !== "undefined") {
+    pendingWithdrawals = parsed.pendingWithdrawals;
+    if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+      safeWriteJson(sKey("withs"), pendingWithdrawals);
+    }
+  }
+  if (Array.isArray(parsed.pendingDeposits) && typeof pendingDeposits !== "undefined") {
+    pendingDeposits = parsed.pendingDeposits;
+    if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+      safeWriteJson(sKey("deps"), pendingDeposits);
+    }
+  }
+  if (Array.isArray(parsed.markets) && typeof markets !== "undefined") {
+    markets = parsed.markets;
+    if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+      safeWriteJson(sKey("markets"), markets);
+    }
+  }
+  if (typeof saveAllData === "function") saveAllData();
+  return true;
+}
+
+function saveAdminSlot(slotNum) {
+  const key = typeof sKey === "function" ? sKey(`admin_slot_${slotNum}`) : `admin_slot_${slotNum}`;
+  const data = getAdminBundlePayload();
+  if (typeof safeWriteJson === "function") {
+    safeWriteJson(key, data);
+  } else {
+    localStorage.setItem(key, JSON.stringify(data));
+  }
+  adminMarkBackupTime(`Slot ${slotNum}`);
+  alert(`Slot ${slotNum} mein backup save ho gaya (${data.savedAt}).`);
+}
+
+function loadAdminSlot(slotNum) {
+  const key = typeof sKey === "function" ? sKey(`admin_slot_${slotNum}`) : `admin_slot_${slotNum}`;
+  const raw = localStorage.getItem(key);
+  if (!raw) {
+    alert(`Slot ${slotNum} khali hai!`);
+    return;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!confirm(`Slot ${slotNum} (${parsed.savedAt || "Saved"}) ka data restore karein?`)) return;
+    applyAdminBundlePayload(parsed);
+    adminRefreshSummary();
+    alert(`Slot ${slotNum} se data restore ho gaya!`);
+    if (typeof openSuperAdmin === "function") openSuperAdmin();
+  } catch (e) {
+    alert("Slot data read karne mein error aaya.");
+  }
+}
+
+function adminCopyAllData() {
+  const box = document.getElementById("admDataBackupBox");
+  const text = JSON.stringify(getAdminBundlePayload(), null, 2);
+  if (box) box.value = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  adminMarkBackupTime("Copy All");
+  alert("Saara data copy ho gaya aur box mein dikh raha hai!");
+}
+
+function adminPasteRestoreData() {
+  const box = document.getElementById("admDataBackupBox");
+  if (!box || !box.value.trim()) {
+    alert("Pehle backup JSON paste karo!");
+    return;
+  }
+  try {
+    const parsed = JSON.parse(box.value.trim());
+    if (!confirm("Kya aap is pasted data se current data replace karna chahte hain?")) return;
+    applyAdminBundlePayload(parsed);
+    adminRefreshSummary();
+    alert("Data successfully restore ho gaya!");
+    if (typeof openSuperAdmin === "function") openSuperAdmin();
+  } catch (e) {
+    alert("JSON format galat hai! Sahi backup text paste karo.");
+  }
+}
+
+function adminDownloadBackupJson() {
+  const payload = getAdminBundlePayload();
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `admin-backup-${Date.now()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  adminMarkBackupTime("Download .JSON");
+}
+
+function adminValidateAndFormatJson() {
+  const box = document.getElementById("admDataBackupBox");
+  if (!box || !box.value.trim()) {
+    alert("Pehle box mein JSON data paste karo!");
+    return;
+  }
+  try {
+    const parsed = JSON.parse(box.value.trim());
+    box.value = JSON.stringify(parsed, null, 2);
+    alert("JSON bilkul valid hai aur clean format mein set ho gaya!");
+  } catch (e) {
+    alert("JSON mein galti hai: " + e.message);
+  }
+}
+
+function adminCopyReadableReport() {
+  const box = document.getElementById("admDataBackupBox");
+  const uMap = (typeof usersDB !== "undefined" && usersDB) ? usersDB : {};
+  const wList = (typeof pendingWithdrawals !== "undefined" && Array.isArray(pendingWithdrawals)) ? pendingWithdrawals : [];
+
+  const userEntries = Object.values(uMap);
+  const totalUsers = userEntries.length;
+  const totalWallet = userEntries.reduce((sum, u) => sum + (parseFloat(u?.wallet) || 0), 0);
+
+  const pendingCnt = wList.filter(w => String(w?.status || "PENDING").toUpperCase() === "PENDING").length;
+  const approvedCnt = wList.filter(w => String(w?.status || "").toUpperCase() === "APPROVED").length;
+  const rejectedCnt = wList.filter(w => String(w?.status || "").toUpperCase() === "REJECTED").length;
+
+  const report = [
+    "=== ADMIN SUMMARY REPORT ===",
+    `Time: ${new Date().toLocaleString()}`,
+    `Total Users: ${totalUsers}`,
+    `Total Wallet Balance: ₹${totalWallet.toFixed(2)}`,
+    `Withdrawals -> Pending: ${pendingCnt} | Approved: ${approvedCnt} | Rejected: ${rejectedCnt}`
+  ].join("\n");
+
+  if (box) box.value = report;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(report).catch(() => {});
+  }
+  alert("Summary report box mein aa gayi aur copy ho gayi!");
+}
+
+function adminCopyAllUsersBankText() {
+  const box = document.getElementById("admDataBackupBox");
+  const uMap = (typeof usersDB !== "undefined" && usersDB) ? usersDB : {};
+  const entries = Object.entries(uMap);
+
+  if (entries.length === 0) {
+    alert("Abhi koi user record nahi mila.");
+    return;
+  }
+
+  const lines = entries.map(([mob, u], idx) => {
+    const bk = u?.bank || {};
+    const name = u?.name || bk?.holder || "User";
+    const bank = bk?.bankName || bk?.bank || "Not Added";
+    const acc = bk?.acc || bk?.accountNumber || "Not Added";
+    const ifsc = bk?.ifsc || bk?.ifscCode || "Not Added";
+    const bal = parseFloat(u?.wallet) || 0;
+
+    return `${idx + 1}. ${name} (${mob}) | Wallet: ₹${bal} | Bank: ${bank} | A/C: ${acc} | IFSC: ${ifsc}`;
+  });
+
+  const out = lines.join("\n");
+  if (box) box.value = out;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).catch(() => {});
+  }
+  alert(`${entries.length} users ki detail box mein aa gayi aur copy ho gayi!`);
+}
+
+function adminCopyWithdrawalsText() {
+  const box = document.getElementById("admDataBackupBox");
+  const wList = (typeof pendingWithdrawals !== "undefined" && Array.isArray(pendingWithdrawals)) ? pendingWithdrawals : [];
+  const uMap = (typeof usersDB !== "undefined" && usersDB) ? usersDB : {};
+
+  if (wList.length === 0) {
+    alert("Abhi koi withdrawal record nahi hai.");
+    return;
+  }
+
+  const lines = wList.map((w, idx) => {
+    const uid = w?.user || w?.userId || w?.phone || w?.mobile || "";
+    const u = (uid && uMap[uid]) ? uMap[uid] : {};
+    const bk = u?.bank || {};
+    const name = w?.userName || w?.fullName || bk?.holder || u?.name || "User";
+    const bank = w?.bankName || bk?.bankName || bk?.bank || "Not Added";
+    const acc = w?.accNo || w?.accountNumber || bk?.acc || bk?.accountNumber || "Not Added";
+    const ifsc = w?.ifscCode || w?.ifsc || bk?.ifsc || bk?.ifscCode || "Not Added";
+    const amt = parseFloat(w?.amount) || 0;
+    const st = String(w?.status || "PENDING").toUpperCase();
+
+    return `${idx + 1}. [${st}] ${name} (${uid || "-"}) | ₹${amt} | Bank: ${bank} | A/C: ${acc} | IFSC: ${ifsc}`;
+  });
+
+  const out = lines.join("\n");
+  if (box) box.value = out;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).catch(() => {});
+  }
+  alert(`${wList.length} withdrawal records copy ho gaye!`);
+}
+
+function adminCopyDepositsText() {
+  const box = document.getElementById("admDataBackupBox");
+  const dList = (typeof pendingDeposits !== "undefined" && Array.isArray(pendingDeposits)) ? pendingDeposits : [];
+
+  if (dList.length === 0) {
+    alert("Abhi koi deposit record nahi hai.");
+    return;
+  }
+
+  const lines = dList.map((d, idx) => {
+    const uid = d?.user || d?.userId || d?.phone || d?.mobile || "User";
+    const name = d?.userName || d?.fullName || "";
+    const amt = parseFloat(d?.amount) || 0;
+    const st = String(d?.status || "PENDING").toUpperCase();
+    const ref = d?.utr || d?.txnId || d?.ref || "-";
+
+    return `${idx + 1}. [${st}] ${name ? name + " (" + uid + ")" : uid} | ₹${amt} | Ref: ${ref}`;
+  });
+
+  const out = lines.join("\n");
+  if (box) box.value = out;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).catch(() => {});
+  }
+  alert(`${dList.length} deposit records copy ho gaye!`);
+}
+
+function adminCopyMarketsOnly() {
+  const box = document.getElementById("admDataBackupBox");
+  const mData = typeof markets !== "undefined" ? markets : [];
+  const out = JSON.stringify(mData, null, 2);
+  if (box) box.value = out;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).catch(() => {});
+  }
+  alert("Markets JSON box mein aa gaya aur copy ho gaya!");
+}
+
+function adminExportFilteredWithdrawals() {
+  const filterVal = (document.getElementById("admWdStatusFilter")?.value || "ALL").toUpperCase();
+  const box = document.getElementById("admDataBackupBox");
+  const wList = (typeof pendingWithdrawals !== "undefined" && Array.isArray(pendingWithdrawals)) ? pendingWithdrawals : [];
+  const uMap = (typeof usersDB !== "undefined" && usersDB) ? usersDB : {};
+
+  const filtered = wList.filter((w) => {
+    const st = String(w?.status || "PENDING").toUpperCase();
+    return filterVal === "ALL" || st === filterVal;
+  });
+
+  if (filtered.length === 0) {
+    alert(`${filterVal} status ke saath koi withdrawal nahi mila.`);
+    return;
+  }
+
+  const lines = filtered.map((w, idx) => {
+    const uid = w?.user || w?.userId || w?.phone || w?.mobile || "";
+    const u = (uid && uMap[uid]) ? uMap[uid] : {};
+    const bk = u?.bank || {};
+    const name = w?.userName || w?.fullName || bk?.holder || u?.name || "User";
+    const bank = w?.bankName || bk?.bankName || bk?.bank || "Not Added";
+    const acc = w?.accNo || w?.accountNumber || bk?.acc || bk?.accountNumber || "Not Added";
+    const ifsc = w?.ifscCode || w?.ifsc || bk?.ifsc || bk?.ifscCode || "Not Added";
+    const amt = parseFloat(w?.amount) || 0;
+    const st = String(w?.status || "PENDING").toUpperCase();
+
+    return `${idx + 1}. [${st}] ${name} (${uid || "-"}) | ₹${amt} | Bank: ${bank} | A/C: ${acc} | IFSC: ${ifsc}`;
+  });
+
+  const out = lines.join("\n");
+  if (box) box.value = out;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).catch(() => {});
+  }
+  alert(`${filtered.length} (${filterVal}) records copy ho gaye!`);
+}
+
+function adminInspectSingleUser() {
+  const q = (document.getElementById("admRecordSearchInp")?.value || "").trim();
+  const box = document.getElementById("admDataBackupBox");
+  const uMap = (typeof usersDB !== "undefined" && usersDB) ? usersDB : {};
+
+  if (!q) {
+    alert("Upar search box mein user ka mobile number ya naam likho!");
+    return;
+  }
+
+  const foundKey = uMap[q]
+    ? q
+    : Object.keys(uMap).find(
+        k => k.toLowerCase().includes(q.toLowerCase()) ||
+             String(uMap[k]?.name || "").toLowerCase().includes(q.toLowerCase())
+      );
+
+  if (!foundKey) {
+    alert("Is naam ya number se koi user nahi mila.");
+    return;
+  }
+
+  const out = JSON.stringify({ mobile: foundKey, user: uMap[foundKey] }, null, 2);
+  if (box) box.value = out;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).catch(() => {});
+  }
+  alert(`User (${foundKey}) ki detail box mein aa gayi aur copy ho gayi!`);
+}
+
+function adminFindRecord() {
+  const q = (document.getElementById("admRecordSearchInp")?.value || "").trim().toLowerCase();
+  const box = document.getElementById("admDataBackupBox");
+  if (!q) {
+    alert("Search karne ke liye naam, mobile ya ID likho!");
+    return;
+  }
+
+  const uMap = typeof usersDB !== "undefined" ? usersDB : {};
+  const wList = typeof pendingWithdrawals !== "undefined" ? pendingWithdrawals : [];
+  const dList = typeof pendingDeposits !== "undefined" ? pendingDeposits : [];
+
+  const matchedUsers = Object.entries(uMap).filter(([mob, u]) =>
+    String(mob).toLowerCase().includes(q) ||
+    String(u?.name || "").toLowerCase().includes(q)
+  );
+  const matchedWith = wList.filter(w => JSON.stringify(w).toLowerCase().includes(q));
+  const matchedDep = dList.filter(d => JSON.stringify(d).toLowerCase().includes(q));
+
+  const result = {
+    query: q,
+    usersFound: matchedUsers.length,
+    withdrawalsFound: matchedWith.length,
+    depositsFound: matchedDep.length,
+    users: Object.fromEntries(matchedUsers),
+    withdrawals: matchedWith,
+    deposits: matchedDep
+  };
+
+  if (box) box.value = JSON.stringify(result, null, 2);
+}
+
+function adminCheckDuplicateIds() {
+  const box = document.getElementById("admDataBackupBox");
+  const wList = (typeof pendingWithdrawals !== "undefined" && Array.isArray(pendingWithdrawals)) ? pendingWithdrawals : [];
+  const dList = (typeof pendingDeposits !== "undefined" && Array.isArray(pendingDeposits)) ? pendingDeposits : [];
+
+  const findDupes = (arr) => {
+    const seen = new Set();
+    const dupes = [];
+    arr.forEach((item) => {
+      const key = item && item.id != null ? String(item.id) : "";
+      if (!key) return;
+      if (seen.has(key)) dupes.push(item);
+      else seen.add(key);
+    });
+    return dupes;
+  };
+
+  const wDupes = findDupes(wList);
+  const dDupes = findDupes(dList);
+
+  const out = JSON.stringify({
+    withdrawalDuplicates: wDupes.length,
+    depositDuplicates: dDupes.length,
+    wItems: wDupes,
+    dItems: dDupes
+  }, null, 2);
+
+  if (box) box.value = out;
+  alert(`Check complete: ${wDupes.length} withdrawal aur ${dDupes.length} deposit duplicates mile.`);
+}
+
+function adminCleanInvalidWithdrawals() {
+  if (typeof pendingWithdrawals === "undefined" || !Array.isArray(pendingWithdrawals)) return;
+  const beforeLen = pendingWithdrawals.length;
+  pendingWithdrawals = pendingWithdrawals.filter(w => w && (parseFloat(w.amount) || 0) > 0);
+  const removed = beforeLen - pendingWithdrawals.length;
+
+  if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+    safeWriteJson(sKey("withs"), pendingWithdrawals);
+  }
+  adminRefreshSummary();
+  alert(removed > 0 ? `${removed} blank/zero withdrawal entry saaf kar di gayi.` : "Koi blank withdrawal entry nahi mili.");
+  if (typeof openSuperAdmin === "function") openSuperAdmin();
+}
+
+function adminClearSection(type) {
+  if (type === "withdrawals") {
+    if (!confirm("Kya aap saari withdrawals list clear karna chahte hain?")) return;
+    if (typeof pendingWithdrawals !== "undefined") {
+      pendingWithdrawals = [];
+      if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+        safeWriteJson(sKey("withs"), pendingWithdrawals);
+      }
+    }
+    alert("Withdrawals clear ho gayi.");
+  } else if (type === "deposits") {
+    if (!confirm("Kya aap saari deposits list clear karna chahte hain?")) return;
+    if (typeof pendingDeposits !== "undefined") {
+      pendingDeposits = [];
+      if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+        safeWriteJson(sKey("deps"), pendingDeposits);
+      }
+    }
+    alert("Deposits clear ho gayi.");
+  }
+  adminRefreshSummary();
+  if (typeof openSuperAdmin === "function") openSuperAdmin();
+}
+
+let admLargeFont = false;
+function adminToggleCompactView() {
+  const box = document.getElementById("admDataBackupBox");
+  admLargeFont = !admLargeFont;
+  if (box) {
+    box.style.fontSize = admLargeFont ? "13.5px" : "11.5px";
+    box.style.lineHeight = admLargeFont ? "1.55" : "1.35";
+  }
+  alert(admLargeFont ? "Text size bada kar diya gaya hai." : "Normal text size set kar diya gaya hai.");
+}
+
+function adminClearOutputBox() {
+  const box = document.getElementById("admDataBackupBox");
+  if (box) box.value = "";
+}
+
+function adminSafeResetAppData() {
+  if (!confirm("DHYAN DEIN: Kya aap app ka saara saved data (users, withdrawals, deposits) clear karna chahte hain? Clear karne se pehle Copy All ya Slot backup zaroor le lein!")) {
+    return;
+  }
+  if (!confirm("Aakhiri confirmation: Sab kuch reset kar dein?")) {
+    return;
+  }
+
+  if (typeof usersDB !== "undefined") usersDB = {};
+  if (typeof pendingWithdrawals !== "undefined") pendingWithdrawals = [];
+  if (typeof pendingDeposits !== "undefined") pendingDeposits = [];
+
+  if (typeof safeWriteJson === "function" && typeof sKey === "function") {
+    safeWriteJson(sKey("users_db"), usersDB);
+    safeWriteJson(sKey("withs"), pendingWithdrawals);
+    safeWriteJson(sKey("deps"), pendingDeposits);
+  }
+
+  adminRefreshSummary();
+  alert("App data reset ho gaya hai.");
+  if (typeof openSuperAdmin === "function") openSuperAdmin();
+}
+
     </script>
 </body>
 </html>
